@@ -12,14 +12,14 @@ const DATA_FILE = path.join(__dirname, 'data', 'leads.json');
 
 // 8 segments, in wheel order (clockwise from top). weight = chance.
 const OFFERS = [
-  { label: 'FREE CHECKUP', title: 'FREE Wellness Checkup', desc: 'Weight, BMI aur Fat% ka pura checkup bilkul free.', weight: 30 },
-  { label: 'BMI REPORT', title: 'FREE BMI + Fat% Report', desc: 'Aapki body ki BMI aur Fat% report free me milegi.', weight: 18 },
-  { label: 'CONSULTATION', title: 'FREE 10-Min Consultation', desc: 'Coach Hitesh ke saath 10 minute ki free baat-cheet apne goal par.', weight: 16 },
-  { label: 'DOST KE SAATH', title: 'Dost ke Saath FREE Checkup', desc: 'Aap aur aapke ek dost, dono ka checkup free.', weight: 8 },
-  { label: 'GOAL SESSION', title: 'FREE Goal Setting Session', desc: 'Apna weight/fitness goal set karne ki free guidance.', weight: 10 },
-  { label: 'BREAKFAST', title: 'FREE Healthy Breakfast Guidance', desc: 'Subah ke healthy breakfast ki free guidance Coach Hitesh se.', weight: 8 },
-  { label: 'SURPRISE', title: 'Surprise Gift', desc: 'Coach Hitesh se apna surprise gift lena mat bhoolna.', weight: 4 },
-  { label: '21-DAY', title: 'FREE 21-Day Challenge Guidance', desc: '21-Day Challenge ki puri jaankari aur guidance free.', weight: 6 },
+  { label: 'JACKPOT', title: 'JACKPOT: 7 Din FREE Workout + Diet Plan', desc: 'Badhaai ho, sabse bada inaam! 7 din ka FREE workout aur personal diet plan Coach Hitesh ke saath.', weight: 3 },
+  { label: '1 DAY WORKOUT', title: '1 Day FREE Workout Trial (Offline)', desc: 'Ek din ka offline workout trial bilkul free. Coach Hitesh samay aur jagah batayenge.', weight: 15 },
+  { label: 'FREE CHECKUP', title: 'FREE Body Checkup', desc: 'Weight, BMI aur Fat% ka pura body checkup bilkul free.', weight: 25 },
+  { label: 'DIET PLAN', title: 'FREE Personal Diet Plan', desc: 'Aapke goal ke hisaab se personal diet plan free me milega.', weight: 15 },
+  { label: '3 DAY ONLINE', title: '3 Days FREE Online Workout Trial', desc: 'Ghar baithe 3 din online workout trial free. Coach Hitesh link bhejenge.', weight: 10 },
+  { label: 'FAMILY CHECKUP', title: 'Dost/Family ke Saath FREE Checkup', desc: 'Aap aur aapke dost ya family member, sabka checkup free.', weight: 10 },
+  { label: 'HEALTH SESSION', title: 'FREE Health Awareness Session', desc: 'Health Awareness Session me free entry. Coach Hitesh samay batayenge.', weight: 7 },
+  { label: 'HEALTH TIPS', title: '7 Din Health Tips (WhatsApp)', desc: '7 din tak roz ek health tip aapke WhatsApp par free milegi.', weight: 15 },
 ];
 
 function pickOffer() {
@@ -68,8 +68,9 @@ background:conic-gradient(from -22.5deg,#16a34a 0 45deg,#f59e0b 45deg 90deg,#0ea
 </style></head><body>
 <div class="wrap">
   <div class="badge">COACH HITESH ZALA</div>
-  <h1>Spin Karo,<br><span>FREE Checkup</span> Jeeto!</h1>
-  <div class="sub">Har spin me kuch na kuch pakka milega</div>
+  <h1>Spin Karo,<br><span>JACKPOT</span> Jeeto!</h1>
+  <div class="sub">7 Din FREE Workout + Diet Plan jeetne ka chance!<br>Har spin me kuch na kuch pakka milega</div>
+  <div id="counter" style="display:inline-block;background:rgba(255,255,255,.15);border:1px solid rgba(255,255,255,.35);padding:6px 16px;border-radius:999px;font-size:13px;font-weight:700;margin-bottom:14px"></div>
 
   <div class="card" id="formCard">
     <label>Aapka Naam</label>
@@ -104,13 +105,17 @@ background:conic-gradient(from -22.5deg,#16a34a 0 45deg,#f59e0b 45deg 90deg,#0ea
   <div class="foot">Ye offers Coach Hitesh Zala ki taraf se hain. Ye koi official Herbalife scheme nahi hai.<br>Products nutrition support ke liye hain, ilaaj nahi. Doctor ki salah sabse upar hai.</div>
 </div>
 <script>
-var LABELS=['FREE CHECKUP','BMI REPORT','CONSULTATION','DOST KE SAATH','GOAL SESSION','BREAKFAST','SURPRISE','21-DAY'];
+var LABELS=['JACKPOT','1 DAY WORKOUT','FREE CHECKUP','DIET PLAN','3 DAY ONLINE','FAMILY CHECKUP','HEALTH SESSION','HEALTH TIPS'];
 var wheel=document.getElementById('wheel');
 LABELS.forEach(function(t,i){
   var s=document.createElement('span');s.className='lab';s.textContent=t;
   s.style.transform='rotate('+(i*45)+'deg) translateY(-116px)';wheel.appendChild(s);
 });
 var rotation=0,busy=false;
+fetch('/api/stats').then(function(r){return r.json()}).then(function(d){
+  if(d.count>0)document.getElementById('counter').textContent='Ab tak '+d.count+' logo ne spin kiya hai';
+  else document.getElementById('counter').style.display='none';
+}).catch(function(){document.getElementById('counter').style.display='none';});
 function confetti(){
   var colors=['#facc15','#22c55e','#ec4899','#0ea5e9','#f59e0b'];
   for(var i=0;i<70;i++){var d=document.createElement('div');d.className='confetti';
@@ -129,7 +134,7 @@ document.getElementById('spinBtn').addEventListener('click',async function(){
   busy=true;btn.disabled=true;msg.textContent='Chakra ghum raha hai...';
   try{
     var r=await fetch('/api/spin',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({name:name,phone:phone,goal:goal})});
+      body:JSON.stringify({name:name,phone:phone,goal:goal,source:(new URLSearchParams(location.search).get('ref')||'')})});
     var data=await r.json();
     if(!r.ok){msg.textContent=data.error+(data.offer?' Aapka offer tha: '+data.offer:'');busy=false;btn.disabled=false;return;}
     var desired=(360-(data.segment*45))%360;
@@ -221,7 +226,7 @@ function render(){
   leads.filter(function(l){return !q||l.name.toLowerCase().includes(q)||l.phone.includes(q)}).forEach(function(l){
     var waText=encodeURIComponent('Namaste '+l.name+' ji, main Coach Hitesh Zala. Aapne spin me "'+l.offer+'" jeeta hai. Kya main aapko iski jaankari dun?');
     html+='<div class="card"><div class="lead"><div><h3>'+esc(l.name)+'</h3>'
-      +'<div class="meta">'+esc(l.phone)+'<br>'+esc(l.goal||'')+'<br>'+fmtDate(l.created_at)+'</div>'
+      +'<div class="meta">'+esc(l.phone)+'<br>'+esc(l.goal||'')+(l.source?'<br>Kaha se aaya: '+esc(l.source):'')+'<br>'+fmtDate(l.created_at)+'</div>'
       +'<span class="offer">'+esc(l.offer)+'</span></div>'
       +'<div class="actions"><a class="wa" target="_blank" href="https://wa.me/91'+esc(l.phone)+'?text='+waText+'">WhatsApp</a>'
       +'<a class="call" href="tel:+91'+esc(l.phone)+'">Call</a>'
@@ -263,7 +268,8 @@ async function initStorage() {
       pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } });
       await pool.query(`CREATE TABLE IF NOT EXISTS leads (
         id SERIAL PRIMARY KEY, name TEXT NOT NULL, phone TEXT UNIQUE NOT NULL,
-        goal TEXT, offer TEXT NOT NULL, created_at TIMESTAMPTZ DEFAULT now())`);
+        goal TEXT, offer TEXT NOT NULL, source TEXT, created_at TIMESTAMPTZ DEFAULT now())`);
+      await pool.query('ALTER TABLE leads ADD COLUMN IF NOT EXISTS source TEXT');
       storageMode = 'postgres';
       console.log('Storage: Postgres');
       return;
@@ -282,8 +288,8 @@ async function findByPhone(phone) {
 }
 async function insertLead(lead) {
   if (pool) {
-    const r = await pool.query('INSERT INTO leads(name,phone,goal,offer) VALUES($1,$2,$3,$4) RETURNING *',
-      [lead.name, lead.phone, lead.goal, lead.offer]);
+    const r = await pool.query('INSERT INTO leads(name,phone,goal,offer,source) VALUES($1,$2,$3,$4,$5) RETURNING *',
+      [lead.name, lead.phone, lead.goal, lead.offer, lead.source || '']);
     return r.rows[0];
   }
   const rows = fileRead();
@@ -331,6 +337,7 @@ function cleanPhone(p) {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   try {
+    if (url.pathname === '/api/stats') { const rows = await listLeads(); return send(res, 200, { count: rows.length }); }
     if (url.pathname === '/health') return send(res, 200, { ok: true, storage: storageMode });
     if (url.pathname === '/' ) return send(res, 200, INDEX_HTML, 'text/html; charset=utf-8');
     if (url.pathname === '/admin') return send(res, 200, ADMIN_HTML, 'text/html; charset=utf-8');
@@ -342,13 +349,14 @@ const server = http.createServer(async (req, res) => {
       const name = String(body.name || '').trim().slice(0, 60);
       const phone = cleanPhone(body.phone);
       const goal = String(body.goal || '').trim().slice(0, 60);
+      const source = String(body.source || '').trim().slice(0, 40);
       if (name.length < 2) return send(res, 400, { error: 'Apna naam likho.' });
       if (!/^[6-9]\d{9}$/.test(phone)) return send(res, 400, { error: 'Sahi 10 digit mobile number likho.' });
       const existing = await findByPhone(phone);
       if (existing) return send(res, 409, { error: 'Is number se spin ho chuka hai.', offer: existing.offer });
       const idx = pickOffer();
       const offer = OFFERS[idx];
-      await insertLead({ name, phone, goal, offer: offer.title });
+      await insertLead({ name, phone, goal, offer: offer.title, source });
       return send(res, 200, { segment: idx, title: offer.title, desc: offer.desc, name });
     }
 
