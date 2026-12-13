@@ -105,28 +105,33 @@ const INDEX_HTML = `<!doctype html>
 <meta property="og:image" content="https://coach-hitesh-spin.onrender.com/poster.jpg">
 <meta property="og:type" content="website">
 <style>
-*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;background:linear-gradient(180deg,#052e16,#14532d);color:#fff;min-height:100vh}
-.wrap{max-width:480px;margin:0 auto;padding:22px 18px 40px;text-align:center}
-.logo{width:86px;height:86px;margin:4px auto 10px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fde68a,#facc15 60%,#d97706);color:#14532d;display:flex;align-items:center;justify-content:center;font-size:38px;font-weight:900;letter-spacing:1px;border:4px solid #fff;box-shadow:0 8px 24px rgba(0,0,0,.35)}
-h1{font-size:27px;line-height:1.25;margin:6px 0 4px}
-.brand{color:#fde68a;font-weight:800;letter-spacing:2px;font-size:13px}
-.free-note{background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.25);border-radius:14px;padding:10px 14px;font-size:15px;margin:14px 0 6px}
-.wheel-box{position:relative;width:min(88vw,360px);margin:16px auto 6px}
-canvas{width:100%;height:auto;display:block;filter:drop-shadow(0 14px 28px rgba(0,0,0,.4))}
-.pointer{position:absolute;top:-8px;left:50%;transform:translateX(-50%);width:0;height:0;border-left:18px solid transparent;border-right:18px solid transparent;border-top:30px solid #dc2626;z-index:3;filter:drop-shadow(0 2px 3px rgba(0,0,0,.4))}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:#fff;min-height:100vh;background:radial-gradient(900px 520px at 50% -80px,rgba(250,204,21,.28),transparent 60%),radial-gradient(700px 500px at 110% 45%,rgba(34,197,94,.35),transparent 60%),linear-gradient(180deg,#041f10,#052e16 42%,#14532d)}
+.wrap{max-width:480px;margin:0 auto;padding:26px 18px 44px;text-align:center}
+.logo{width:92px;height:92px;margin:2px auto 12px;border-radius:50%;background:radial-gradient(circle at 32% 28%,#fff7cc,#fde68a 34%,#facc15 62%,#b45309);color:#14532d;display:flex;align-items:center;justify-content:center;font-size:40px;font-weight:900;letter-spacing:1px;border:3px solid rgba(255,255,255,.9);box-shadow:0 0 0 6px rgba(250,204,21,.18),0 18px 36px rgba(0,0,0,.45)}
+.brand{color:#fde68a;font-weight:800;letter-spacing:3px;font-size:13px}
+h1{font-size:29px;line-height:1.28;margin:8px 0 6px;font-weight:900;text-shadow:0 3px 14px rgba(0,0,0,.45)}
+.free-note{background:linear-gradient(180deg,rgba(255,255,255,.16),rgba(255,255,255,.08));border:1px solid rgba(253,230,138,.45);border-radius:16px;padding:12px 15px;font-size:15px;margin:16px 0 8px;box-shadow:inset 0 1px 0 rgba(255,255,255,.25),0 10px 24px rgba(0,0,0,.25);backdrop-filter:blur(6px)}
+.wheel-box{position:relative;width:min(90vw,372px);margin:20px auto 8px;padding:10px;border-radius:50%;background:radial-gradient(circle,rgba(250,204,21,.22),rgba(250,204,21,.05) 62%,transparent 72%)}
+canvas{width:100%;height:auto;display:block;border-radius:50%;box-shadow:0 24px 48px rgba(0,0,0,.5),0 0 0 6px rgba(255,255,255,.92),0 0 0 12px rgba(250,204,21,.85),0 0 44px rgba(250,204,21,.35)}
+.pointer{position:absolute;top:0;left:50%;transform:translateX(-50%);width:0;height:0;border-left:19px solid transparent;border-right:19px solid transparent;border-top:32px solid #dc2626;z-index:3;filter:drop-shadow(0 3px 4px rgba(0,0,0,.45))}
 button{border:0;cursor:pointer;font-family:inherit}
-#spinBtn{background:linear-gradient(180deg,#facc15,#f59e0b);color:#422006;font-size:21px;font-weight:900;padding:16px 30px;border-radius:999px;width:100%;box-shadow:0 8px 20px rgba(0,0,0,.35);margin-top:14px}
-#spinBtn:disabled{opacity:.6}
-.result{display:none;background:#fff;color:#14532d;border-radius:20px;padding:20px 18px;margin-top:18px;text-align:center;box-shadow:0 14px 30px rgba(0,0,0,.35)}
-.result .won{font-size:15px;color:#b45309;font-weight:800;letter-spacing:1px}
-.result h2{margin:6px 0;font-size:25px}
-.result .meta{font-size:16px;line-height:1.55;color:#334155}
-.result .code{display:inline-block;background:#fef3c7;border:2px dashed #f59e0b;color:#92400e;font-weight:900;padding:6px 14px;border-radius:10px;margin:10px 0 2px;letter-spacing:1px}
-.perm{display:flex;gap:10px;align-items:flex-start;text-align:left;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:12px;padding:12px;margin:14px 0;font-size:14.5px;color:#14532d}
+#spinBtn{position:relative;overflow:hidden;background:linear-gradient(180deg,#fde68a,#facc15 48%,#f59e0b);color:#422006;font-size:22px;font-weight:900;padding:18px 30px;border-radius:999px;width:100%;box-shadow:0 14px 28px rgba(245,158,11,.35),inset 0 2px 0 rgba(255,255,255,.75),inset 0 -3px 0 rgba(146,64,14,.35);margin-top:16px}
+#spinBtn:after{content:'';position:absolute;top:0;left:-80%;width:55%;height:100%;background:linear-gradient(105deg,transparent,rgba(255,255,255,.65),transparent);animation:shine 2.6s infinite}
+@keyframes shine{0%{left:-80%}55%,100%{left:130%}}
+#spinBtn:disabled{opacity:.65}
+.chips{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:18px 0 2px}
+.chips span{background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.22);color:#dcfce7;font-size:13px;font-weight:700;padding:7px 12px;border-radius:999px}
+.result{display:none;background:linear-gradient(180deg,#ffffff,#f0fdf4);color:#14532d;border-radius:24px;padding:24px 20px;margin-top:20px;text-align:center;box-shadow:0 24px 48px rgba(0,0,0,.45);border:2px solid #facc15}
+.result .won{font-size:15px;color:#b45309;font-weight:900;letter-spacing:1.5px}
+.result h2{margin:8px 0;font-size:27px;font-weight:900}
+.result .meta{font-size:16px;line-height:1.6;color:#334155}
+.result .code{display:inline-block;background:#fef3c7;border:2px dashed #f59e0b;color:#92400e;font-weight:900;padding:7px 16px;border-radius:12px;margin:12px 0 2px;letter-spacing:1px}
+.perm{display:flex;gap:10px;align-items:flex-start;text-align:left;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:14px;padding:13px;margin:16px 0;font-size:14.5px;color:#14532d;line-height:1.45}
 .perm input{width:20px;height:20px;margin-top:1px;accent-color:#16a34a}
-#claimBtn{background:#25d366;color:#fff;font-size:18px;font-weight:900;padding:15px 18px;border-radius:999px;width:100%;box-shadow:0 8px 18px rgba(37,211,102,.4)}
+#claimBtn{background:linear-gradient(180deg,#2ee06f,#16a34a);color:#fff;font-size:18px;font-weight:900;padding:16px 18px;border-radius:999px;width:100%;box-shadow:0 14px 28px rgba(34,197,94,.4),inset 0 2px 0 rgba(255,255,255,.45)}
 .one{font-size:13.5px;color:#dcfce7;margin-top:12px}
-.foot{font-size:12.5px;color:#bbf7d0;margin-top:20px;line-height:1.5}
+.foot{font-size:12.5px;color:#bbf7d0;margin-top:22px;line-height:1.6}
 .confetti{position:fixed;inset:0;pointer-events:none;overflow:hidden;z-index:9}
 .confetti i{position:absolute;top:-12px;width:9px;height:14px;animation:fall linear forwards}
 @keyframes fall{to{transform:translateY(110vh) rotate(720deg)}}
@@ -138,6 +143,7 @@ button{border:0;cursor:pointer;font-family:inherit}
   <div class="free-note">✅ Spin free hai. Number, payment, OTP ya app download ki zarurat nahi.</div>
   <div class="wheel-box"><div class="pointer"></div><canvas id="wheel" width="720" height="720"></canvas></div>
   <button id="spinBtn">🎡 Mera Free Spin Ghumao</button>
+  <div class="chips"><span>Free Body Checkup</span><span>Workout Trial</span><span>Diet Plan</span><span>Zoom / Centre</span></div>
   <div class="one" id="oneNote">Ek vyakti ko ek hi offer milega.</div>
   <div class="result" id="result">
     <div class="won">🎉 BADHAI HO! AAPKO MILA</div>
