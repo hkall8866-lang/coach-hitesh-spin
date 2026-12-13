@@ -105,7 +105,11 @@ input:focus,select:focus{border-color:#16a34a}
     <div class="win">BADHAI HO! AAP JEETE</div>
     <h2 id="rTitle"></h2>
     <p id="rDesc"></p>
-    <div class="valid">Is screen ka screenshot le lo. Offer 7 din ke andar valid hai.<br>Coach Hitesh jald aapko WhatsApp par sampark karenge.</div>
+    <div class="valid">Offer 7 din ke andar valid hai. Sunday Lucky Draw me aapka naam shamil ho gaya hai!</div>
+    <a id="waBtn" href="#" style="display:block;margin-top:14px;background:#25d366;color:#fff;text-decoration:none;font-weight:900;font-size:18px;padding:16px;border-radius:999px;box-shadow:0 8px 20px rgba(0,0,0,.25)">WhatsApp par Coach ko Bhejo</a>
+    <div id="redirectMsg" style="margin-top:10px;font-size:13px;color:#4b5563;font-weight:700"></div>
+    <button id="stopRedirect" style="margin-top:6px;background:none;border:0;color:#b45309;font-weight:800;font-size:13px;cursor:pointer;text-decoration:underline">Ruko, pehle screenshot lena hai</button>
+    <a id="shareBtn" href="#" target="_blank" style="display:block;margin-top:14px;color:#14532d;font-weight:800;font-size:14px">Dost ko bhi spin karwao — link bhejo</a>
   </div>
 
   <div class="foot">Ye offers Coach Hitesh Zala ki taraf se hain. Ye koi official Herbalife scheme nahi hai.<br>Products nutrition support ke liye hain, ilaaj nahi. Doctor ki salah sabse upar hai.</div>
@@ -153,7 +157,7 @@ document.getElementById('spinBtn').addEventListener('click',async function(){
     var r=await fetch('/api/spin',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({name:name,phone:phone,goal:goal,source:(new URLSearchParams(location.search).get('ref')||'')})});
     var data=await r.json();
-    if(!r.ok){msg.textContent=data.error+(data.offer?' Aapka offer tha: '+data.offer:'');busy=false;btn.disabled=false;return;}
+    if(!r.ok){msg.innerHTML=data.error+(data.offer?'<br>Aapka offer hai: <b>'+data.offer+'</b><br><a style="display:inline-block;margin-top:10px;background:#25d366;color:#fff;text-decoration:none;font-weight:900;padding:12px 26px;border-radius:999px" href="https://wa.me/919173520784?text='+encodeURIComponent('Namaste Coach Hitesh Sir, maine pehle spin kiya tha aur mujhe "'+data.offer+'" mila tha. Mera naam '+name+' hai.')+'">WhatsApp par Coach ko Bhejo</a>':'');busy=false;btn.disabled=false;return;}
     var desired=(360-(data.segment*SEG))%360;
     var current=((rotation%360)+360)%360;
     rotation+=2160+(((desired-current)+360)%360);
@@ -163,8 +167,19 @@ document.getElementById('spinBtn').addEventListener('click',async function(){
       document.getElementById('rTitle').textContent=data.title;
       document.getElementById('rDesc').textContent=data.name+', '+data.desc;
       document.getElementById('result').style.display='block';
+      if(navigator.vibrate)navigator.vibrate([120,60,180]);
+      var waText='Namaste Coach Hitesh Sir, maine spin kiya aur mujhe "'+data.title+'" mila hai. Mera naam '+data.name+' hai, mera goal: '+goal+'. Sunday Lucky Draw me bhi mera naam shamil kar dijiye.';
+      var waUrl='https://wa.me/919173520784?text='+encodeURIComponent(waText);
+      document.getElementById('waBtn').href=waUrl;
+      document.getElementById('shareBtn').href='https://wa.me/?text='+encodeURIComponent('Spin Karo, JACKPOT Jeeto! Coach Hitesh Zala ki taraf se FREE checkup, diet plan aur Sunday Lucky Draw. Yaha spin karo: https://coach-hitesh-spin.onrender.com/?ref=dost');
+      var sec=5,rm=document.getElementById('redirectMsg');
+      rm.textContent=sec+' second me WhatsApp khul raha hai, bas Send dabana hai...';
+      var timer=setInterval(function(){sec--;if(sec<=0){clearInterval(timer);location.href=waUrl;}
+        else rm.textContent=sec+' second me WhatsApp khul raha hai, bas Send dabana hai...';},1000);
+      document.getElementById('stopRedirect').addEventListener('click',function(){
+        clearInterval(timer);rm.textContent='Theek hai, screenshot le lo. Phir upar wale hare button se WhatsApp par bhej dena.';this.style.display='none';});
       document.getElementById('formCard').style.display='none';
-      btn.style.display='none';confetti();
+      btn.style.display='none';confetti();if(data.segment<2)setTimeout(confetti,700);
       document.getElementById('result').scrollIntoView({behavior:'smooth'});
     },4750);
   }catch(e){msg.textContent='Net slow hai, phir try karo.';busy=false;btn.disabled=false;}
@@ -211,6 +226,7 @@ button.gold{background:linear-gradient(180deg,#fde047,#f59e0b);color:#422006}
     <div class="stats">
       <div class="stat"><b id="total">0</b><span>Total Spin</span></div>
       <div class="stat"><b id="today">0</b><span>Aaj ke Spin</span></div>
+      <div class="stat"><b id="pending">0</b><span>Pending</span></div>
     </div>
     <div class="card" style="text-align:center">
       <h3 style="font-size:19px">🎁 Sunday Lucky Draw</h3>
@@ -244,6 +260,7 @@ function render(){
   var q=document.getElementById('search').value.toLowerCase();
   var todayStr=new Date().toLocaleDateString('en-IN',{timeZone:'Asia/Kolkata'});
   document.getElementById('total').textContent=leads.length;
+  document.getElementById('pending').textContent=leads.filter(function(l){return l.status!=='done'}).length;
   document.getElementById('today').textContent=leads.filter(function(l){
     return new Date(l.created_at).toLocaleDateString('en-IN',{timeZone:'Asia/Kolkata'})===todayStr}).length;
   var html='';
@@ -251,12 +268,17 @@ function render(){
     var waText=encodeURIComponent('Namaste '+l.name+' ji, main Coach Hitesh Zala. Aapne spin me "'+l.offer+'" jeeta hai. Kya main aapko iski jaankari dun?');
     html+='<div class="card"><div class="lead"><div><h3>'+esc(l.name)+'</h3>'
       +'<div class="meta">'+esc(l.phone)+'<br>'+esc(l.goal||'')+(l.source?'<br>Kaha se aaya: '+esc(l.source):'')+'<br>'+fmtDate(l.created_at)+'</div>'
-      +'<span class="offer">'+esc(l.offer)+'</span></div>'
+      +'<span class="offer">'+esc(l.offer)+'</span> '
+      +'<span class="offer" style="background:'+((l.status==='done')?'#dcfce7':'#fee2e2')+';color:'+((l.status==='done')?'#166534':'#991b1b')+'">'+((l.status==='done')?'✅ Ho Gaya':'⏳ Pending')+'</span></div>'
       +'<div class="actions"><a class="wa" target="_blank" href="https://wa.me/91'+esc(l.phone)+'?text='+waText+'">WhatsApp</a>'
       +'<a class="call" href="tel:+91'+esc(l.phone)+'">Call</a>'
+      +'<button class="del" style="background:#fef9c3;color:#854d0e" data-s="'+(l.status==='done'?'pending':'done')+'" onclick="toggleStatus('+l.id+',this.dataset.s)">'+(l.status==='done'?'Pending Karo':'Ho Gaya ✓')+'</button>'
       +'<button class="del" onclick="delLead('+l.id+')">Delete</button></div></div></div>';
   });
   document.getElementById('list').innerHTML=html||'<div class="card">Abhi tak kisi ne spin nahi kiya. Link share karo!</div>';
+}
+async function toggleStatus(id,status){
+  await fetch('/api/admin/leads/'+id+'/status',{method:'POST',headers:{'Content-Type':'application/json','x-admin-key':key},body:JSON.stringify({status:status})});load();
 }
 async function delLead(id){
   if(!confirm('Ye entry delete kar dun?'))return;
@@ -307,6 +329,7 @@ async function initStorage() {
         id SERIAL PRIMARY KEY, name TEXT NOT NULL, phone TEXT UNIQUE NOT NULL,
         goal TEXT, offer TEXT NOT NULL, source TEXT, created_at TIMESTAMPTZ DEFAULT now())`);
       await pool.query('ALTER TABLE leads ADD COLUMN IF NOT EXISTS source TEXT');
+      await pool.query("ALTER TABLE leads ADD COLUMN IF NOT EXISTS status TEXT DEFAULT 'pending'");
       await pool.query(`CREATE TABLE IF NOT EXISTS draws (
         id SERIAL PRIMARY KEY, name TEXT, phone TEXT, offer TEXT, created_at TIMESTAMPTZ DEFAULT now())`);
       storageMode = 'postgres';
@@ -435,6 +458,15 @@ const server = http.createServer(async (req, res) => {
       const winner = from[Math.floor(Math.random() * from.length)];
       const row = await insertDraw({ name: winner.name, phone: winner.phone, offer: winner.offer });
       return send(res, 200, { winner: row });
+    }
+    const st = url.pathname.match(/^\/api\/admin\/leads\/(\d+)\/status$/);
+    if (st && req.method === 'POST') {
+      if (!isAdmin(req)) return send(res, 401, { error: 'Password galat hai.' });
+      const body = await readBody(req);
+      const status = body.status === 'done' ? 'done' : 'pending';
+      if (pool) await pool.query('UPDATE leads SET status=$1 WHERE id=$2', [status, st[1]]);
+      else { const rows = fileRead(); rows.forEach(r => { if (String(r.id) === st[1]) r.status = status; }); fileWrite(rows); }
+      return send(res, 200, { ok: true, status });
     }
     const del = url.pathname.match(/^\/api\/admin\/leads\/(\d+)$/);
     if (del && req.method === 'DELETE') {
