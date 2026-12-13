@@ -203,7 +203,10 @@ var leads=[],key=sessionStorage.getItem('spinAdminKey')||'';
 function esc(s){return String(s||'').replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
 function fmtDate(d){try{return new Date(d).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})}catch(e){return d}}
 async function load(){
-  var r=await fetch('/api/admin/leads',{headers:{'x-admin-key':key}});
+  document.getElementById('msg').textContent='Khul raha hai, thoda ruko...';
+  var r;
+  try{ r=await fetch('/api/admin/leads',{headers:{'x-admin-key':key}}); }
+  catch(e){ document.getElementById('msg').textContent='Net slow hai, phir dabao.'; return false; }
   var data=await r.json();
   if(!r.ok){document.getElementById('msg').textContent=data.error||'Password galat hai.';return false;}
   leads=data.leads;render();return true;
@@ -241,8 +244,8 @@ document.getElementById('search').addEventListener('input',render);
 document.getElementById('csv').addEventListener('click',function(){
   var rows=[['Naam','Mobile','Goal','Offer','Time']].concat(leads.map(function(l){
     return [l.name,l.phone,l.goal||'',l.offer,fmtDate(l.created_at)]}));
-  var csv=rows.map(function(r){return r.map(function(c){return '"'+String(c).replace(/"/g,'""')+'"'}).join(',')}).join('\n');
-  var a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv'}));
+  var csv=rows.map(function(r){return r.map(function(c){return '"'+String(c).replace(/"/g,'""')+'"'}).join(',')}).join('\\n');
+  var a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\\ufeff'+csv],{type:'text/csv'}));
   a.download='spin-list.csv';a.click();
 });
 if(key){load().then(function(ok){if(ok){document.getElementById('loginCard').style.display='none';
