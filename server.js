@@ -242,6 +242,8 @@ button.gold{background:linear-gradient(180deg,#fde047,#f59e0b);color:#422006}
   <h1>Spin List — Coach Hitesh</h1>
 
   <div class="card" id="loginCard">
+    <input id="adminPhone" inputmode="numeric" maxlength="13" placeholder="Apna mobile number likho">
+    <div style="height:12px"></div>
     <input id="pass" type="password" placeholder="Admin password likho">
     <div style="height:12px"></div>
     <button class="gold" id="loginBtn" style="width:100%">List Dekho</button>
@@ -270,16 +272,17 @@ button.gold{background:linear-gradient(180deg,#fde047,#f59e0b);color:#422006}
   </div>
 </div>
 <script>
-var leads=[],key=sessionStorage.getItem('spinAdminKey')||'';
+var leads=[],key=sessionStorage.getItem('spinAdminKey')||'',adminPhone=sessionStorage.getItem('spinAdminPhone')||'';
+function adminHeaders(extra){var h={'x-admin-key':key,'x-admin-phone':adminPhone};if(extra)for(var k in extra)h[k]=extra[k];return h;}
 function esc(s){return String(s||'').replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
 function fmtDate(d){try{return new Date(d).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})}catch(e){return d}}
 async function load(){
   document.getElementById('msg').textContent='Khul raha hai, thoda ruko...';
   var r;
-  try{ r=await fetch('/api/admin/leads',{headers:{'x-admin-key':key}}); }
+  try{ r=await fetch('/api/admin/leads',{headers:adminHeaders()}); }
   catch(e){ document.getElementById('msg').textContent='Net slow hai, phir dabao.'; return false; }
   var data=await r.json();
-  if(!r.ok){document.getElementById('msg').textContent=data.error||'Password galat hai.';return false;}
+  if(!r.ok){document.getElementById('msg').textContent=data.error||'Number ya password galat hai.';return false;}
   leads=data.leads;render();loadDraws();return true;
 }
 function render(){
@@ -304,26 +307,28 @@ function render(){
   document.getElementById('list').innerHTML=html||'<div class="card">Abhi tak kisi ne spin nahi kiya. Link share karo!</div>';
 }
 async function toggleStatus(id,status){
-  await fetch('/api/admin/leads/'+id+'/status',{method:'POST',headers:{'Content-Type':'application/json','x-admin-key':key},body:JSON.stringify({status:status})});load();
+  await fetch('/api/admin/leads/'+id+'/status',{method:'POST',headers:adminHeaders({'Content-Type':'application/json'}),body:JSON.stringify({status:status})});load();
 }
 async function delLead(id){
   if(!confirm('Ye entry delete kar dun?'))return;
-  await fetch('/api/admin/leads/'+id,{method:'DELETE',headers:{'x-admin-key':key}});load();
+  await fetch('/api/admin/leads/'+id,{method:'DELETE',headers:adminHeaders()});load();
 }
 document.getElementById('loginBtn').addEventListener('click',async function(){
   key=document.getElementById('pass').value.trim();
-  if(await load()){sessionStorage.setItem('spinAdminKey',key);
+  adminPhone=document.getElementById('adminPhone').value.replace(/[^0-9]/g,'');
+  if(adminPhone.length===12&&adminPhone.indexOf('91')===0)adminPhone=adminPhone.slice(2);
+  if(await load()){sessionStorage.setItem('spinAdminKey',key);sessionStorage.setItem('spinAdminPhone',adminPhone);
     document.getElementById('loginCard').style.display='none';
     document.getElementById('panel').style.display='block';}
 });
 async function loadDraws(){
-  try{var r=await fetch('/api/admin/draws',{headers:{'x-admin-key':key}});var d=await r.json();
+  try{var r=await fetch('/api/admin/draws',{headers:adminHeaders()});var d=await r.json();
     if(d.draws&&d.draws.length)document.getElementById('drawList').innerHTML='<b>Purane Winner:</b><br>'+d.draws.map(function(w){return '🏆 '+esc(w.name)+' — '+fmtDate(w.created_at)}).join('<br>');
   }catch(e){}
 }
 document.getElementById('drawBtn').addEventListener('click',async function(){
   var box=document.getElementById('drawResult');box.textContent='Winner nikal raha hai...';
-  try{var r=await fetch('/api/admin/draw',{method:'POST',headers:{'x-admin-key':key}});var d=await r.json();
+  try{var r=await fetch('/api/admin/draw',{method:'POST',headers:adminHeaders()});var d=await r.json();
     if(!r.ok){box.textContent=d.error;return;}
     box.innerHTML='🏆 Winner: '+esc(d.winner.name)+'<br>'+esc(d.winner.phone)+'<br><span style="color:#b45309">Screenshot lekar status par lagao!</span>';
     loadDraws();
@@ -338,7 +343,8 @@ document.getElementById('csv').addEventListener('click',function(){
   var a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\\ufeff'+csv],{type:'text/csv'}));
   a.download='spin-list.csv';a.click();
 });
-if(key){load().then(function(ok){if(ok){document.getElementById('loginCard').style.display='none';
+if(adminPhone)document.getElementById('adminPhone').value=adminPhone;
+if(key&&adminPhone){load().then(function(ok){if(ok){document.getElementById('loginCard').style.display='none';
   document.getElementById('panel').style.display='block';}});}
 </script></body></html>
 `;
@@ -418,7 +424,9 @@ function readBody(req) {
     req.on('end', () => { try { resolve(JSON.parse(d || '{}')); } catch { resolve({}); } });
   });
 }
+const ADMIN_PHONE = '9173520784';
 function isAdmin(req) {
+  if (String(req.headers['x-admin-phone'] || '') !== ADMIN_PHONE) return false;
   const key = req.headers['x-admin-key'] || '';
   const hash = crypto.createHash('sha256').update(String(key)).digest('hex');
   const a = Buffer.from(hash), b = Buffer.from(ADMIN_KEY_HASH);
