@@ -108,7 +108,7 @@ const INDEX_HTML = `<!doctype html>
 *{box-sizing:border-box}
 body{margin:0;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:#fff;min-height:100vh;background:radial-gradient(900px 520px at 50% -80px,rgba(250,204,21,.28),transparent 60%),radial-gradient(700px 500px at 110% 45%,rgba(34,197,94,.35),transparent 60%),linear-gradient(180deg,#041f10,#052e16 42%,#14532d)}
 .wrap{max-width:480px;margin:0 auto;padding:26px 18px 44px;text-align:center}
-.logo{width:92px;height:92px;margin:2px auto 12px;border-radius:50%;background:radial-gradient(circle at 32% 28%,#fff7cc,#fde68a 34%,#facc15 62%,#b45309);color:#14532d;display:flex;align-items:center;justify-content:center;font-size:40px;font-weight:900;letter-spacing:1px;border:3px solid rgba(255,255,255,.9);box-shadow:0 0 0 6px rgba(250,204,21,.18),0 18px 36px rgba(0,0,0,.45)}
+.logo{width:190px;max-width:62vw;height:auto;margin:2px auto 10px;display:block;filter:drop-shadow(0 10px 22px rgba(0,0,0,.55))}
 .brand{color:#fde68a;font-weight:800;letter-spacing:3px;font-size:13px}
 h1{font-size:29px;line-height:1.28;margin:8px 0 6px;font-weight:900;text-shadow:0 3px 14px rgba(0,0,0,.45)}
 .free-note{background:linear-gradient(180deg,rgba(255,255,255,.16),rgba(255,255,255,.08));border:1px solid rgba(253,230,138,.45);border-radius:16px;padding:12px 15px;font-size:15px;margin:16px 0 8px;box-shadow:inset 0 1px 0 rgba(255,255,255,.25),0 10px 24px rgba(0,0,0,.25);backdrop-filter:blur(6px)}
@@ -137,7 +137,7 @@ button{border:0;cursor:pointer;font-family:inherit}
 @keyframes fall{to{transform:translateY(110vh) rotate(720deg)}}
 </style></head><body>
 <div class="wrap">
-  <div class="logo">HZ</div>
+  <img class="logo" src="/logo.png" alt="HZ — Hitesh Zala Coach">
   <div class="brand">COACH HITESH ZALA</div>
   <h1>Coach Hitesh Zala ka<br>Free Wellness Spin 🌿</h1>
   <div class="free-note">✅ Spin free hai. Number, payment, OTP ya app download ki zarurat nahi.</div>
@@ -160,6 +160,7 @@ button{border:0;cursor:pointer;font-family:inherit}
 var OFFERS=${JSON.stringify(OFFERS)};
 var canvas=document.getElementById('wheel'),ctx=canvas.getContext('2d');
 var rotation=-Math.PI/2-Math.PI/OFFERS.length;
+var logoImg=new Image();logoImg.src='/logo.png';logoImg.onload=function(){draw();};
 function draw(){
   var c=360,R=348,seg=Math.PI*2/OFFERS.length;
   ctx.clearRect(0,0,720,720);
@@ -177,8 +178,8 @@ function draw(){
   }
   ctx.beginPath();ctx.arc(c,c,86,0,Math.PI*2);ctx.fillStyle='#fff';ctx.fill();
   ctx.lineWidth=7;ctx.strokeStyle='#facc15';ctx.stroke();
-  ctx.fillStyle='#14532d';ctx.font='900 44px system-ui';ctx.textAlign='center';
-  ctx.fillText('HZ',c,c+16);
+  if(logoImg.complete&&logoImg.naturalWidth){ctx.drawImage(logoImg,c-62,c-35,124,70);}
+  else{ctx.fillStyle='#14532d';ctx.font='900 44px system-ui';ctx.textAlign='center';ctx.fillText('HZ',c,c+16);}
 }
 draw();
 var saved=null;
@@ -250,7 +251,7 @@ const ADMIN_HTML = `<!doctype html>
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:#052e16;color:#fff}
 .wrap{max-width:560px;margin:0 auto;padding:20px 16px 40px}
-.logo{width:64px;height:64px;margin:0 auto 8px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fde68a,#facc15 60%,#d97706);color:#14532d;display:flex;align-items:center;justify-content:center;font-size:28px;font-weight:900;border:3px solid #fff}
+.logo{width:150px;height:auto;margin:0 auto 8px;display:block;filter:drop-shadow(0 8px 18px rgba(0,0,0,.5))}
 h1{text-align:center;font-size:22px;margin:4px 0 16px}
 input{width:100%;padding:14px;border-radius:12px;border:0;font-size:16px;margin-bottom:12px}
 button{border:0;cursor:pointer;font-family:inherit;border-radius:999px;font-weight:800}
@@ -270,7 +271,7 @@ button{border:0;cursor:pointer;font-family:inherit;border-radius:999px;font-weig
 #csvBtn{width:100%;background:#25d366;color:#fff;padding:14px;font-size:16px;margin:6px 0 14px}
 .hidden{display:none}
 </style></head><body><div class="wrap">
-<div class="logo">HZ</div><h1>Spin List — Coach Hitesh Zala</h1>
+<img class="logo" src="/logo.png" alt="HZ — Hitesh Zala Coach"><h1>Spin List — Coach Hitesh Zala</h1>
 <div id="loginBox">
 <input id="adminPhone" inputmode="numeric" maxlength="13" placeholder="Apna mobile number likho">
 <input id="pass" type="password" placeholder="Admin password likho">
@@ -365,6 +366,11 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, INDEX_HTML, 'text/html; charset=utf-8');
     }
     if (url.pathname === '/admin' && req.method === 'GET') return send(res, 200, ADMIN_HTML, 'text/html; charset=utf-8');
+    if (url.pathname === '/logo.png' && req.method === 'GET') {
+      const p = path.join(__dirname, 'logo.png');
+      if (fs.existsSync(p)) { res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'public,max-age=86400' }); return res.end(fs.readFileSync(p)); }
+      return send(res, 404, JSON.stringify({ error: 'not found' }));
+    }
     if (url.pathname === '/poster.jpg' && req.method === 'GET') {
       const p = path.join(__dirname, 'poster.jpg');
       if (fs.existsSync(p)) { res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'public,max-age=86400' }); return res.end(fs.readFileSync(p)); }
