@@ -1,514 +1,395 @@
-// Coach Hitesh Wellness Spin — shareable spin link + private admin list.
-// Server decides the prize (client only animates), one spin per mobile number.
-// Storage: Postgres when DATABASE_URL is set (Render free DB), else local JSON file.
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { URL } = require('url');
 
 const PORT = process.env.PORT || 3000;
+const ADMIN_PHONE = '9173520784';
 const ADMIN_KEY_HASH = process.env.ADMIN_KEY_HASH || 'd0d000c73e5c2ea3ee8121a358bd2a252dc29260a7552b38627dbca0868a24a0';
-const DATA_FILE = path.join(__dirname, 'data', 'leads.json');
+const WHATSAPP = '919173520784';
 
-// 8 segments, in wheel order (clockwise from top). weight = chance.
 const OFFERS = [
-  { label: 'JACKPOT', title: 'JACKPOT: 7 Din FREE Workout + Diet Plan', desc: 'Badhaai ho, sabse bada inaam! 7 din ka FREE workout aur personal diet plan Coach Hitesh ke saath.', weight: 2 },
-  { label: 'FREE GIFT', title: 'FREE GIFT (Surprise)', desc: 'Badhaai ho! Aapko Coach Hitesh ki taraf se ek surprise gift milega. Coach sampark karke batayenge.', weight: 1 },
-  { label: '1 DAY WORKOUT', title: '1 Day FREE Workout Trial (Offline)', desc: 'Ek din ka offline workout trial bilkul free. Coach Hitesh samay aur jagah batayenge.', weight: 14 },
-  { label: 'FREE CHECKUP', title: 'FREE Body Checkup', desc: 'Weight, BMI aur Fat% ka pura body checkup bilkul free.', weight: 24 },
-  { label: 'DIET PLAN', title: 'FREE Personal Diet Plan', desc: 'Aapke goal ke hisaab se personal diet plan free me milega.', weight: 14 },
-  { label: '3 DAY ONLINE', title: '3 Days FREE Online Workout Trial', desc: 'Ghar baithe 3 din online workout trial free. Coach Hitesh link bhejenge.', weight: 10 },
-  { label: 'FAMILY CHECKUP', title: 'Dost/Family ke Saath FREE Checkup', desc: 'Aap aur aapke dost ya family member, sabka checkup free.', weight: 10 },
-  { label: 'HEALTH SESSION', title: 'FREE Health Awareness Session', desc: 'Health Awareness Session me free entry. Coach Hitesh samay batayenge.', weight: 8 },
-  { label: 'HEALTH TIPS', title: '7 Din Health Tips (WhatsApp)', desc: '7 din tak roz ek health tip aapke WhatsApp par free milegi.', weight: 17 },
+  { name: '1 Din ka Workout Trial', short: '1 DIN WORKOUT', mode: 'Centre par', weight: 14, color: '#f59e0b' },
+  { name: 'Free Body Checkup', short: 'BODY CHECKUP', mode: 'Centre par', weight: 18, color: '#0ea5e9' },
+  { name: '3 Din ka Online Workout Trial', short: '3 DIN ONLINE', mode: 'Zoom par', weight: 12, color: '#8b5cf6' },
+  { name: 'Free Diet Plan', short: 'DIET PLAN', mode: 'Zoom par', weight: 14, color: '#ec4899' },
+  { name: 'Family ke Saath Free Checkup', short: 'FAMILY CHECKUP', mode: 'Centre par', weight: 10, color: '#ef4444' },
+  { name: 'Health Awareness Session', short: 'HEALTH SESSION', mode: 'Zoom par', weight: 10, color: '#06b6d4' },
+  { name: 'Free Wellness Consultation', short: 'CONSULTATION', mode: 'Zoom par', weight: 12, color: '#22c55e' },
+  { name: 'Free BMI aur Weight Check', short: 'BMI CHECK', mode: 'Centre par', weight: 10, color: '#84cc16' }
 ];
 
-function pickOffer() {
-  const total = OFFERS.reduce((s, o) => s + o.weight, 0);
-  let r = Math.random() * total;
-  for (let i = 0; i < OFFERS.length; i++) { r -= OFFERS[i].weight; if (r <= 0) return i; }
-  return 0;
+let pool = null;
+if (process.env.DATABASE_URL) {
+  try { const { Pool } = require('pg'); pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } }); }
+  catch (e) { console.error('pg load failed', e.message); }
 }
+const DATA_DIR = path.join(__dirname, 'data');
+const DATA_FILE = path.join(DATA_DIR, 'db.json');
+function readDb() {
+  try { return JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')); } catch (e) { return { events: [], records: [] }; }
+}
+function writeDb(db) { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(DATA_FILE, JSON.stringify(db)); }
 
+async function initDb() {
+  if (!pool) return;
+  await pool.query(`CREATE TABLE IF NOT EXISTS spin_events (id SERIAL PRIMARY KEY, type TEXT NOT NULL, created_at TIMESTAMPTZ DEFAULT now())`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS spin_records (id SERIAL PRIMARY KEY, code TEXT UNIQUE NOT NULL, offer TEXT NOT NULL, mode TEXT NOT NULL, source TEXT DEFAULT '', status TEXT DEFAULT 'pending', created_at TIMESTAMPTZ DEFAULT now(), claim_by TIMESTAMPTZ, attended_at TIMESTAMPTZ)`);
+}
+async function logEvent(type) {
+  try {
+    if (pool) await pool.query('INSERT INTO spin_events(type) VALUES($1)', [type]);
+    else { const db = readDb(); db.events.push({ type, created_at: new Date().toISOString() }); writeDb(db); }
+  } catch (e) { console.error('event', e.message); }
+}
+async function saveRecord(rec) {
+  if (pool) {
+    const r = await pool.query('INSERT INTO spin_records(code,offer,mode,source,claim_by) VALUES($1,$2,$3,$4,$5) RETURNING id,created_at',
+      [rec.code, rec.offer, rec.mode, rec.source, rec.claim_by]);
+    return { ...rec, id: r.rows[0].id, created_at: r.rows[0].created_at };
+  }
+  const db = readDb(); rec.id = db.records.length ? Math.max(...db.records.map(x => x.id)) + 1 : 1;
+  rec.created_at = new Date().toISOString(); db.records.push(rec); writeDb(db); return rec;
+}
+async function getAdminData() {
+  const since = Date.now() - 7 * 24 * 3600 * 1000;
+  let events, records;
+  if (pool) {
+    events = (await pool.query('SELECT type,created_at FROM spin_events ORDER BY created_at DESC LIMIT 5000')).rows;
+    records = (await pool.query('SELECT * FROM spin_records ORDER BY created_at DESC LIMIT 500')).rows;
+  } else { const db = readDb(); events = db.events.slice().reverse(); records = db.records.slice().reverse(); }
+  const inWeek = t => new Date(t).getTime() >= since;
+  const stats = {
+    pageViews: events.filter(e => e.type === 'page_view' && inWeek(e.created_at)).length,
+    spins: events.filter(e => e.type === 'spin' && inWeek(e.created_at)).length,
+    whatsapp: events.filter(e => e.type === 'whatsapp' && inWeek(e.created_at)).length,
+    attended: records.filter(r => r.status === 'attended' && inWeek(r.attended_at || r.created_at)).length,
+    totalPageViews: events.filter(e => e.type === 'page_view').length,
+    totalSpins: records.length
+  };
+  return { stats, records };
+}
+async function setStatus(id, status) {
+  if (!['pending', 'claimed', 'attended'].includes(status)) return false;
+  if (pool) {
+    await pool.query('UPDATE spin_records SET status=$1, attended_at=CASE WHEN $1=$2 THEN now() ELSE attended_at END WHERE id=$3', [status, 'attended', id]);
+  } else {
+    const db = readDb(); const r = db.records.find(x => x.id === Number(id));
+    if (!r) return false; r.status = status; if (status === 'attended') r.attended_at = new Date().toISOString(); writeDb(db);
+  }
+  return true;
+}
+async function deleteRecord(id) {
+  if (pool) await pool.query('DELETE FROM spin_records WHERE id=$1', [id]);
+  else { const db = readDb(); db.records = db.records.filter(x => x.id !== Number(id)); writeDb(db); }
+}
+function isAdmin(req) {
+  if (String(req.headers['x-admin-phone'] || '') !== ADMIN_PHONE) return false;
+  const key = req.headers['x-admin-key'] || '';
+  return crypto.createHash('sha256').update(String(key)).digest('hex') === ADMIN_KEY_HASH;
+}
+function pickOffer() {
+  const total = OFFERS.reduce((a, o) => a + o.weight, 0);
+  let r = Math.random() * total;
+  for (const o of OFFERS) { r -= o.weight; if (r <= 0) return o; }
+  return OFFERS[0];
+}
+function makeCode() { return 'HZ-' + crypto.randomBytes(3).toString('hex').toUpperCase(); }
 
 const INDEX_HTML = `<!doctype html>
-<html lang="hi"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Coach Hitesh — Wellness Spin</title>
-<meta name="description" content="Spin karo aur FREE wellness checkup jeeto — Coach Hitesh Zala">
+<html lang="hi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Coach Hitesh Zala ka Free Wellness Spin 🌿</title>
+<meta property="og:title" content="Coach Hitesh Zala ka Free Wellness Spin 🌿">
+<meta property="og:description" content="Spin free hai. Number, payment, OTP ya app download ki zarurat nahi. Free Body Checkup, Workout Trial aur Diet Plan jeeto.">
+<meta property="og:image" content="https://coach-hitesh-spin.onrender.com/poster.jpg">
+<meta property="og:type" content="website">
 <style>
-*{box-sizing:border-box;margin:0;font-family:system-ui,-apple-system,'Segoe UI',sans-serif}
-body{min-height:100vh;background:linear-gradient(160deg,#052e16,#14532d 45%,#166534);color:#fff;padding:18px 14px 30px}
-.wrap{max-width:430px;margin:0 auto;text-align:center}
-.badge{display:inline-block;background:#facc15;color:#422006;font-weight:800;font-size:12px;padding:6px 14px;border-radius:999px;letter-spacing:1px}
-h1{font-size:30px;line-height:1.15;margin:12px 0 4px}
-h1 span{color:#facc15}
-.sub{opacity:.9;font-size:15px;margin-bottom:16px}
-.card{background:rgba(255,255,255,.97);color:#14532d;border-radius:20px;padding:16px;box-shadow:0 14px 34px rgba(0,0,0,.35);text-align:left}
-label{font-size:13px;font-weight:700;display:block;margin:10px 0 5px}
-input,select{width:100%;padding:13px;border:2px solid #bbf7d0;border-radius:12px;font-size:16px;outline:none;background:#f0fdf4;color:#14532d}
-input:focus,select:focus{border-color:#16a34a}
-.consent{font-size:12px;color:#4b5563;margin-top:10px;line-height:1.5}
-.wheelbox{position:relative;width:300px;height:300px;margin:20px auto 6px;max-width:88vw;aspect-ratio:1}
-.pointer{position:absolute;left:50%;top:-8px;transform:translateX(-50%);z-index:3;width:0;height:0;border-left:15px solid transparent;border-right:15px solid transparent;border-top:26px solid #facc15;filter:drop-shadow(0 2px 3px rgba(0,0,0,.4))}
-#wheel{position:absolute;inset:0;border-radius:50%;border:7px solid #facc15;box-shadow:0 16px 36px rgba(0,0,0,.45);transition:transform 4.6s cubic-bezier(.12,.8,.08,1);
-}
-.lab{position:absolute;left:50%;top:50%;width:86px;margin:-8px 0 0 -43px;text-align:center;color:#fff;font-size:11px;font-weight:900;letter-spacing:.4px;text-shadow:0 1px 3px rgba(0,0,0,.5)}
-.hub{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:2;width:84px;height:84px;border-radius:50%;background:#fff;color:#14532d;border:4px solid #facc15;display:flex;align-items:center;justify-content:center;font-weight:900;font-size:13px;line-height:1.15;text-align:center}
-#spinBtn{margin-top:16px;border:0;border-radius:999px;padding:16px 44px;font-size:19px;font-weight:900;cursor:pointer;background:linear-gradient(180deg,#fde047,#f59e0b);color:#422006;box-shadow:0 8px 22px rgba(0,0,0,.4)}
-#spinBtn:disabled{opacity:.55}
-#msg{min-height:24px;margin-top:12px;font-weight:700}
-.result{display:none;background:#fff;color:#14532d;border-radius:20px;padding:20px;margin-top:16px;box-shadow:0 14px 34px rgba(0,0,0,.35)}
-.result .win{font-size:13px;font-weight:800;color:#b45309;letter-spacing:1px}
-.result h2{font-size:24px;margin:6px 0}
-.result p{color:#374151;line-height:1.55}
-.result .valid{margin-top:12px;background:#f0fdf4;border:1px dashed #16a34a;border-radius:12px;padding:10px;font-size:13px;font-weight:700}
-.foot{font-size:11px;opacity:.75;margin-top:18px;line-height:1.6}
-.shake{animation:shake .4s}@keyframes shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}
-.confetti{position:fixed;top:-10px;width:9px;height:15px;z-index:9;animation:fall 2.6s linear forwards}
-@keyframes fall{to{transform:translateY(105vh) rotate(720deg);opacity:.2}}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;background:linear-gradient(180deg,#052e16,#14532d);color:#fff;min-height:100vh}
+.wrap{max-width:480px;margin:0 auto;padding:22px 18px 40px;text-align:center}
+.logo{width:86px;height:86px;margin:4px auto 10px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fde68a,#facc15 60%,#d97706);color:#14532d;display:flex;align-items:center;justify-content:center;font-size:38px;font-weight:900;letter-spacing:1px;border:4px solid #fff;box-shadow:0 8px 24px rgba(0,0,0,.35)}
+h1{font-size:27px;line-height:1.25;margin:6px 0 4px}
+.brand{color:#fde68a;font-weight:800;letter-spacing:2px;font-size:13px}
+.free-note{background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.25);border-radius:14px;padding:10px 14px;font-size:15px;margin:14px 0 6px}
+.wheel-box{position:relative;width:min(88vw,360px);margin:16px auto 6px}
+canvas{width:100%;height:auto;display:block;filter:drop-shadow(0 14px 28px rgba(0,0,0,.4))}
+.pointer{position:absolute;top:-8px;left:50%;transform:translateX(-50%);width:0;height:0;border-left:18px solid transparent;border-right:18px solid transparent;border-top:30px solid #dc2626;z-index:3;filter:drop-shadow(0 2px 3px rgba(0,0,0,.4))}
+button{border:0;cursor:pointer;font-family:inherit}
+#spinBtn{background:linear-gradient(180deg,#facc15,#f59e0b);color:#422006;font-size:21px;font-weight:900;padding:16px 30px;border-radius:999px;width:100%;box-shadow:0 8px 20px rgba(0,0,0,.35);margin-top:14px}
+#spinBtn:disabled{opacity:.6}
+.result{display:none;background:#fff;color:#14532d;border-radius:20px;padding:20px 18px;margin-top:18px;text-align:center;box-shadow:0 14px 30px rgba(0,0,0,.35)}
+.result .won{font-size:15px;color:#b45309;font-weight:800;letter-spacing:1px}
+.result h2{margin:6px 0;font-size:25px}
+.result .meta{font-size:16px;line-height:1.55;color:#334155}
+.result .code{display:inline-block;background:#fef3c7;border:2px dashed #f59e0b;color:#92400e;font-weight:900;padding:6px 14px;border-radius:10px;margin:10px 0 2px;letter-spacing:1px}
+.perm{display:flex;gap:10px;align-items:flex-start;text-align:left;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:12px;padding:12px;margin:14px 0;font-size:14.5px;color:#14532d}
+.perm input{width:20px;height:20px;margin-top:1px;accent-color:#16a34a}
+#claimBtn{background:#25d366;color:#fff;font-size:18px;font-weight:900;padding:15px 18px;border-radius:999px;width:100%;box-shadow:0 8px 18px rgba(37,211,102,.4)}
+.one{font-size:13.5px;color:#dcfce7;margin-top:12px}
+.foot{font-size:12.5px;color:#bbf7d0;margin-top:20px;line-height:1.5}
+.confetti{position:fixed;inset:0;pointer-events:none;overflow:hidden;z-index:9}
+.confetti i{position:absolute;top:-12px;width:9px;height:14px;animation:fall linear forwards}
+@keyframes fall{to{transform:translateY(110vh) rotate(720deg)}}
 </style></head><body>
 <div class="wrap">
-  <div class="badge">COACH HITESH ZALA</div>
-  <h1>Spin Karo,<br><span>JACKPOT</span> Jeeto!</h1>
-  <div style="background:linear-gradient(180deg,#fde047,#f59e0b);color:#422006;border-radius:16px;padding:12px 16px;font-weight:800;margin-bottom:12px;box-shadow:0 8px 20px rgba(0,0,0,.35)">
-    🎁 Har SUNDAY Lucky Draw! 🎁<br>
-    <span style="font-weight:700;font-size:14px">Spin karne wale sab log Sunday ke Lucky Draw me shamil honge.<br><span id="drawDate"></span></span>
-  </div>
-
-  <div class="card" id="formCard">
-    <label>Aapka Naam</label>
-    <input id="name" placeholder="Jaise: Ramesh Patel" autocomplete="name">
-    <div id="nameErr" style="display:none;color:#dc2626;font-size:13px;font-weight:800;margin-top:5px">Pehle apna naam dalo</div>
-    <label>Mobile Number (WhatsApp wala)</label>
-    <input id="phone" placeholder="10 digit number" inputmode="numeric" maxlength="13" autocomplete="tel">
-    <div id="phoneErr" style="display:none;color:#dc2626;font-size:13px;font-weight:800;margin-top:5px">Sahi number dalo, pura 10 digit ka</div>
-    <div class="consent">Spin karne par Coach Hitesh aapko WhatsApp/call par aapke offer ke baare me sampark kar sakte hain. Ek mobile number se sirf ek spin hoga.</div>
-  </div>
-
-  <div class="wheelbox">
-    <div class="pointer"></div>
-    <div id="wheel"></div>
-    <div class="hub" style="font-size:40px">🎁</div>
-  </div>
-  <button id="spinBtn">SPIN KARO</button>
-  <div id="msg"></div>
-
+  <div class="logo">HZ</div>
+  <div class="brand">COACH HITESH ZALA</div>
+  <h1>Coach Hitesh Zala ka<br>Free Wellness Spin 🌿</h1>
+  <div class="free-note">✅ Spin free hai. Number, payment, OTP ya app download ki zarurat nahi.</div>
+  <div class="wheel-box"><div class="pointer"></div><canvas id="wheel" width="720" height="720"></canvas></div>
+  <button id="spinBtn">🎡 Mera Free Spin Ghumao</button>
+  <div class="one" id="oneNote">Ek vyakti ko ek hi offer milega.</div>
   <div class="result" id="result">
-    <div class="win">BADHAI HO! AAP JEETE</div>
-    <h2 id="rTitle"></h2>
-    <p id="rDesc"></p>
-    <div class="valid">Offer 7 din ke andar valid hai. Sunday Lucky Draw me aapka naam shamil ho gaya hai!</div>
-    <a id="waBtn" href="#" style="display:block;margin-top:14px;background:#25d366;color:#fff;text-decoration:none;font-weight:900;font-size:18px;padding:16px;border-radius:999px;box-shadow:0 8px 20px rgba(0,0,0,.25)">WhatsApp par Coach ko Bhejo</a>
-    <div id="redirectMsg" style="margin-top:10px;font-size:13px;color:#4b5563;font-weight:700"></div>
-    <button id="stopRedirect" style="margin-top:6px;background:none;border:0;color:#b45309;font-weight:800;font-size:13px;cursor:pointer;text-decoration:underline">Ruko, pehle screenshot lena hai</button>
-    <a id="shareBtn" href="#" target="_blank" style="display:block;margin-top:14px;color:#14532d;font-weight:800;font-size:14px">Dost ko bhi spin karwao — link bhejo</a>
+    <div class="won">🎉 BADHAI HO! AAPKO MILA</div>
+    <h2 id="offerName"></h2>
+    <div class="meta" id="offerMeta"></div>
+    <div class="code" id="offerCode"></div>
+    <label class="perm"><input type="checkbox" id="updatesPerm"><span>Mujhe aage ke free offers aur health updates WhatsApp par bhejte rahiye. (Ye aapki alag permission hai, bina iske koi update nahi bheja jayega.)</span></label>
+    <button id="claimBtn">💬 Hitesh bhai ko WhatsApp karke claim karo</button>
+    <div class="one" style="color:#64748b">WhatsApp khulega, message taiyar milega — Send aapko khud karna hai.</div>
   </div>
-
-  <a href="https://wa.me/919173520784?text=Namaste%20Coach%20Hitesh%20Sir%2C%20mujhe%20jaankari%20chahiye." target="_blank" style="position:fixed;right:16px;bottom:16px;z-index:20;background:#25d366;color:#fff;text-decoration:none;font-weight:900;font-size:15px;padding:14px 20px;border-radius:999px;box-shadow:0 10px 26px rgba(0,0,0,.45)">💬 WhatsApp par Baat Karo</a>
-  <div class="foot">Offers Coach Hitesh Zala ki taraf se hain. Offer 7 din ke andar valid hai.</div>
+  <div class="foot">Offers Coach Hitesh Zala ki taraf se hain.<br>Ek vyakti ek offer claim kar sakta hai.</div>
 </div>
 <script>
-var LABELS=['JACKPOT','FREE GIFT','1 DAY WORKOUT','FREE CHECKUP','DIET PLAN','3 DAY ONLINE','FAMILY CHECKUP','HEALTH SESSION','HEALTH TIPS'];
-var COLORS=['#16a34a','#facc15','#f59e0b','#0ea5e9','#ec4899','#8b5cf6','#ef4444','#06b6d4','#22c55e'];
-var SEG=360/LABELS.length;
-var wheel=document.getElementById('wheel');
-wheel.style.background='conic-gradient(from '+(-SEG/2)+'deg,'+COLORS.map(function(c,i){return c+' '+(i*SEG)+'deg '+((i+1)*SEG)+'deg'}).join(',')+')';
-wheel.style.transform='rotate('+(-SEG)+'deg)';
-LABELS.forEach(function(t,i){
-  var s=document.createElement('span');s.className='lab';s.textContent=t;
-  s.style.transform='rotate('+(i*SEG)+'deg) translateY(-116px)';s.style.fontSize='10px';wheel.appendChild(s);
-});
-var rotation=-SEG,busy=false;
-var spinBtnEl=document.getElementById('spinBtn');
-function validForm(){
-  var n=document.getElementById('name').value.trim();
-  var d=document.getElementById('phone').value.split('').filter(function(c){return c>='0'&&c<='9'}).join('');
-  if(d.length===12&&d.indexOf('91')===0)d=d.slice(2);
-  return n.length>=2&&d.length===10&&d[0]>='6';
+var OFFERS=${JSON.stringify(OFFERS)};
+var canvas=document.getElementById('wheel'),ctx=canvas.getContext('2d');
+var rotation=-Math.PI/2-Math.PI/OFFERS.length;
+function draw(){
+  var c=360,R=348,seg=Math.PI*2/OFFERS.length;
+  ctx.clearRect(0,0,720,720);
+  for(var i=0;i<OFFERS.length;i++){
+    var a=rotation+i*seg;
+    ctx.beginPath();ctx.moveTo(c,c);ctx.arc(c,c,R,a,a+seg);ctx.closePath();
+    ctx.fillStyle=OFFERS[i].color;ctx.fill();ctx.lineWidth=5;ctx.strokeStyle='#fff';ctx.stroke();
+    ctx.save();ctx.translate(c,c);ctx.rotate(a+seg/2);
+    ctx.fillStyle='#fff';ctx.font='900 30px system-ui';ctx.textAlign='right';
+    ctx.shadowColor='rgba(0,0,0,.45)';ctx.shadowBlur=4;
+    var words=OFFERS[i].short.split(' ');
+    if(words.length>1){ctx.fillText(words.slice(0,-1).join(' '),R-22,-4);ctx.fillText(words[words.length-1],R-22,32);}
+    else ctx.fillText(OFFERS[i].short,R-22,10);
+    ctx.restore();
+  }
+  ctx.beginPath();ctx.arc(c,c,86,0,Math.PI*2);ctx.fillStyle='#fff';ctx.fill();
+  ctx.lineWidth=7;ctx.strokeStyle='#facc15';ctx.stroke();
+  ctx.fillStyle='#14532d';ctx.font='900 44px system-ui';ctx.textAlign='center';
+  ctx.fillText('HZ',c,c+16);
 }
-function refreshBtn(){spinBtnEl.disabled=busy;spinBtnEl.style.opacity=validForm()?'1':'.55';}
-function showErrors(){
-  var n=document.getElementById('name'),ph=document.getElementById('phone');
-  var nameOk=n.value.trim().length>=2;
-  var d=ph.value.split('').filter(function(c){return c>='0'&&c<='9'}).join('');
-  if(d.length===12&&d.indexOf('91')===0)d=d.slice(2);
-  var phoneOk=d.length===10&&d[0]>='6';
-  n.style.borderColor=nameOk?'#bbf7d0':'#dc2626';
-  ph.style.borderColor=phoneOk?'#bbf7d0':'#dc2626';
-  document.getElementById('nameErr').style.display=nameOk?'none':'block';
-  document.getElementById('phoneErr').style.display=phoneOk?'none':'block';
-  [n,ph].forEach(function(el){el.classList.remove('shake');void el.offsetWidth;el.classList.add('shake');});
-  if(!nameOk){n.focus();}else if(!phoneOk){ph.focus();}
-  return nameOk&&phoneOk;
+draw();
+var saved=null;
+try{saved=JSON.parse(localStorage.getItem('hzSpinResult')||'null');}catch(e){}
+function fmtDate(iso){
+  var d=new Date(iso);
+  var months=['January','February','March','April','May','June','July','August','September','October','November','December'];
+  return d.getDate()+' '+months[d.getMonth()]+' '+d.getFullYear();
 }
-document.getElementById('name').addEventListener('input',function(){refreshBtn();if(this.value.trim().length>=2){this.style.borderColor='#bbf7d0';document.getElementById('nameErr').style.display='none';}});
-document.getElementById('phone').addEventListener('input',function(){refreshBtn();var d=this.value.split('').filter(function(c){return c>='0'&&c<='9'}).join('');if(d.length===12&&d.indexOf('91')===0)d=d.slice(2);if(d.length===10&&d[0]>='6'){this.style.borderColor='#bbf7d0';document.getElementById('phoneErr').style.display='none';}});
-refreshBtn();
-(function(){
-  try{
-    var done=JSON.parse(localStorage.getItem('spinDone')||'null');
-    if(done&&done.title){
-      document.getElementById('formCard').style.display='none';
-      spinBtnEl.style.display='none';
-      document.getElementById('rTitle').textContent=done.title;
-      document.getElementById('rDesc').textContent=done.name+', aap spin kar chuke ho. Ek number se sirf ek spin hota hai. Sunday Lucky Draw me aapka naam shamil hai!';
-      document.getElementById('result').style.display='block';
-      document.getElementById('waBtn').href='https://wa.me/919173520784?text='+encodeURIComponent('Namaste Coach Hitesh Sir, maine spin kiya tha aur mujhe "'+done.title+'" mila tha. Mera naam '+done.name+' hai.');
-      document.getElementById('shareBtn').href='https://wa.me/?text='+encodeURIComponent('Spin Karo, JACKPOT Jeeto! Coach Hitesh Zala ki taraf se FREE checkup, diet plan aur Sunday Lucky Draw. Yaha spin karo: https://coach-hitesh-spin.onrender.com/?ref=dost');
-      document.getElementById('redirectMsg').textContent='';
-      document.getElementById('stopRedirect').style.display='none';
-    }
-  }catch(e){}
-})();
-(function(){var d=new Date();var add=(7-d.getDay())%7;if(add===0)add=7;d.setDate(d.getDate()+add);
-document.getElementById('drawDate').textContent='Agla Lucky Draw: Sunday, '+d.toLocaleDateString('en-IN',{day:'numeric',month:'long'});})();
-
+function showResult(r){
+  document.getElementById('spinBtn').style.display='none';
+  document.getElementById('oneNote').style.display='none';
+  document.getElementById('offerName').textContent=r.offer;
+  document.getElementById('offerMeta').innerHTML='📍 Ye offer <b>'+r.mode+'</b> milega.<br>🗓️ Claim karne ki last date: <b>'+fmtDate(r.claim_by)+'</b>';
+  document.getElementById('offerCode').textContent='Claim Code: '+r.code;
+  document.getElementById('result').style.display='block';
+  saved=r;
+}
+if(saved&&saved.offer)showResult(saved);
 function confetti(){
-  var colors=['#facc15','#22c55e','#ec4899','#0ea5e9','#f59e0b'];
-  for(var i=0;i<70;i++){var d=document.createElement('div');d.className='confetti';
-    d.style.left=Math.random()*100+'vw';d.style.background=colors[i%5];
-    d.style.animationDelay=(Math.random()*.7)+'s';document.body.appendChild(d);
-    setTimeout(function(el){el.remove()},3600,d);}
+  var box=document.createElement('div');box.className='confetti';document.body.appendChild(box);
+  var colors=['#facc15','#22c55e','#ec4899','#0ea5e9','#fff'];
+  for(var i=0;i<70;i++){var p=document.createElement('i');p.style.left=Math.random()*100+'vw';
+    p.style.background=colors[i%colors.length];p.style.animationDuration=(1.6+Math.random()*1.6)+'s';
+    p.style.animationDelay=(Math.random()*.5)+'s';box.appendChild(p);}
+  setTimeout(function(){box.remove();},3800);
 }
-document.getElementById('spinBtn').addEventListener('click',async function(){
-  if(busy)return;
-  var name=document.getElementById('name').value.trim();
-  var phone=document.getElementById('phone').value.trim();
-  var goal='';
-  var msg=document.getElementById('msg'),btn=this;
-  if(!showErrors()){msg.textContent='Pehle naam aur pura mobile number dalo, phir spin karo.';document.getElementById('formCard').scrollIntoView({behavior:'smooth'});return;}
-  busy=true;btn.disabled=true;msg.textContent='Chakra ghum raha hai...';
-  try{
-    var r=await fetch('/api/spin',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({name:name,phone:phone,goal:goal,source:(new URLSearchParams(location.search).get('ref')||'')})});
-    var data=await r.json();
-    if(!r.ok){try{localStorage.setItem('spinDone',JSON.stringify({name:name,title:data.offer||''}));}catch(e){} msg.innerHTML=data.error+(data.offer?'<br>Aapka offer hai: <b>'+data.offer+'</b><br><a style="display:inline-block;margin-top:10px;background:#25d366;color:#fff;text-decoration:none;font-weight:900;padding:12px 26px;border-radius:999px" href="https://wa.me/919173520784?text='+encodeURIComponent('Namaste Coach Hitesh Sir, maine pehle spin kiya tha aur mujhe "'+data.offer+'" mila tha. Mera naam '+name+' hai.')+'">WhatsApp par Coach ko Bhejo</a>':'');busy=false;refreshBtn();return;}
-    var desired=(360-(data.segment*SEG))%360;
-    var current=((rotation%360)+360)%360;
-    rotation+=2160+(((desired-current)+360)%360);
-    wheel.style.transform='rotate('+rotation+'deg)';
-    setTimeout(function(){
-      msg.textContent='';
-      document.getElementById('rTitle').textContent=data.title;
-      document.getElementById('rDesc').textContent=data.name+', '+data.desc;
-      document.getElementById('result').style.display='block';
-      if(navigator.vibrate)navigator.vibrate([120,60,180]);
-      try{localStorage.setItem('spinDone',JSON.stringify({name:data.name,title:data.title}));}catch(e){}
-      var waText='Namaste Coach Hitesh Sir, maine spin kiya aur mujhe "'+data.title+'" mila hai. Mera naam '+data.name+' hai. Sunday Lucky Draw me bhi mera naam shamil kar dijiye.';
-      var waUrl='https://wa.me/919173520784?text='+encodeURIComponent(waText);
-      document.getElementById('waBtn').href=waUrl;
-      document.getElementById('shareBtn').href='https://wa.me/?text='+encodeURIComponent('Spin Karo, JACKPOT Jeeto! Coach Hitesh Zala ki taraf se FREE checkup, diet plan aur Sunday Lucky Draw. Yaha spin karo: https://coach-hitesh-spin.onrender.com/?ref=dost');
-      var sec=5,rm=document.getElementById('redirectMsg');
-      rm.textContent=sec+' second me WhatsApp khul raha hai, bas Send dabana hai...';
-      var timer=setInterval(function(){sec--;if(sec<=0){clearInterval(timer);location.href=waUrl;}
-        else rm.textContent=sec+' second me WhatsApp khul raha hai, bas Send dabana hai...';},1000);
-      document.getElementById('stopRedirect').addEventListener('click',function(){
-        clearInterval(timer);rm.textContent='Theek hai, screenshot le lo. Phir upar wale hare button se WhatsApp par bhej dena.';this.style.display='none';});
-      document.getElementById('formCard').style.display='none';
-      btn.style.display='none';confetti();if(data.segment<2)setTimeout(confetti,700);
-      document.getElementById('result').scrollIntoView({behavior:'smooth'});
-    },4750);
-  }catch(e){msg.textContent='Net slow hai, phir try karo.';busy=false;refreshBtn();}
+document.getElementById('spinBtn').addEventListener('click',function(){
+  var btn=this;btn.disabled=true;btn.textContent='Chakra ghoom raha hai... 🎡';
+  var ref=new URLSearchParams(location.search).get('ref')||'';
+  fetch('/api/spin',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({source:ref})})
+  .then(function(r){return r.json();})
+  .then(function(data){
+    if(!data.ok)throw new Error(data.error||'error');
+    var idx=OFFERS.findIndex(function(o){return o.name===data.offer;});
+    var seg=Math.PI*2/OFFERS.length;
+    var target=-Math.PI/2-(idx+0.5)*seg;
+    var start=rotation;
+    var end=target+Math.PI*2*6;
+    while(end<start+Math.PI*2*5)end+=Math.PI*2;
+    var t0=performance.now(),dur=4200;
+    function frame(t){
+      var p=Math.min(1,(t-t0)/dur),ease=1-Math.pow(1-p,4);
+      rotation=start+(end-start)*ease;draw();
+      if(p<1)requestAnimationFrame(frame);
+      else{
+        try{localStorage.setItem('hzSpinResult',JSON.stringify(data));}catch(e){}
+        showResult(data);confetti();
+        if(navigator.vibrate)navigator.vibrate(120);
+        document.getElementById('result').scrollIntoView({behavior:'smooth',block:'center'});
+      }
+    }
+    requestAnimationFrame(frame);
+  })
+  .catch(function(){btn.disabled=false;btn.textContent='🎡 Mera Free Spin Ghumao';alert('Network slow hai, ek baar phir try karo.');});
 });
-</script></body></html>
-`;
+document.getElementById('claimBtn').addEventListener('click',function(){
+  if(!saved)return;
+  fetch('/api/event',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'whatsapp'})}).catch(function(){});
+  var msg='Namaste Hitesh bhai, mujhe '+saved.offer+' mila hai. Booking kaise karun?\\nMera claim code: '+saved.code;
+  if(document.getElementById('updatesPerm').checked)msg+='\\nMujhe future updates bhi bhej dijiye.';
+  window.open('https://wa.me/${WHATSAPP}?text='+encodeURIComponent(msg),'_blank');
+});
+</script></body></html>`;
+
 const ADMIN_HTML = `<!doctype html>
-<html lang="hi"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Spin List — Coach Hitesh</title>
+<html lang="hi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Spin List — Coach Hitesh Zala</title>
 <style>
-*{box-sizing:border-box;margin:0;font-family:system-ui,-apple-system,'Segoe UI',sans-serif}
-body{background:#052e16;color:#fff;padding:18px 14px 30px;min-height:100vh}
-.wrap{max-width:640px;margin:0 auto}
-h1{font-size:24px} .sub{opacity:.85;font-size:14px;margin:4px 0 16px}
-.card{background:#fff;color:#14532d;border-radius:18px;padding:16px;margin-bottom:14px;box-shadow:0 10px 26px rgba(0,0,0,.35)}
-input{width:100%;padding:13px;border:2px solid #bbf7d0;border-radius:12px;font-size:16px;background:#f0fdf4;color:#14532d;outline:none}
-button{border:0;border-radius:999px;padding:12px 24px;font-size:15px;font-weight:800;cursor:pointer;background:#16a34a;color:#fff}
-button.gold{background:linear-gradient(180deg,#fde047,#f59e0b);color:#422006}
-.stats{display:flex;gap:10px;margin-bottom:14px}
-.stat{flex:1;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.25);border-radius:16px;padding:12px;text-align:center}
-.stat b{font-size:26px;display:block}.stat span{font-size:12px;opacity:.85}
-.lead{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
-.lead h3{font-size:17px}.lead .meta{font-size:13px;color:#4b5563;line-height:1.55;margin-top:2px}
-.offer{display:inline-block;background:#fef9c3;color:#854d0e;font-weight:800;font-size:12px;padding:4px 10px;border-radius:999px;margin-top:6px}
-.actions{display:flex;flex-direction:column;gap:7px;flex-shrink:0}
-.actions a,.actions button{text-decoration:none;text-align:center;border-radius:999px;padding:9px 16px;font-size:13px;font-weight:800}
-.wa{background:#25d366;color:#fff}.call{background:#e0f2fe;color:#075985}.del{background:#fee2e2;color:#991b1b}
-.row{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px}
-#msg{font-weight:700;margin-top:10px}
-</style></head><body>
-<div class="wrap">
-  <h1>Spin List — Coach Hitesh</h1>
-
-  <div class="card" id="loginCard">
-    <input id="adminPhone" inputmode="numeric" maxlength="13" placeholder="Apna mobile number likho">
-    <div style="height:12px"></div>
-    <input id="pass" type="password" placeholder="Admin password likho">
-    <div style="height:12px"></div>
-    <button class="gold" id="loginBtn" style="width:100%">List Dekho</button>
-    <div id="msg"></div>
-  </div>
-
-  <div id="panel" style="display:none">
-    <div class="stats">
-      <div class="stat"><b id="total">0</b><span>Total Spin</span></div>
-      <div class="stat"><b id="today">0</b><span>Aaj ke Spin</span></div>
-      <div class="stat"><b id="pending">0</b><span>Pending</span></div>
-    </div>
-    <div class="card" style="text-align:center">
-      <h3 style="font-size:19px">🎁 Sunday Lucky Draw</h3>
-      <div class="meta" style="font-size:13px;color:#4b5563;margin:6px 0 12px">Spin karne walo me se ek winner nikalo. Purane winner dobara nahi aayenge.</div>
-      <button class="gold" id="drawBtn" style="width:100%">Winner Nikalo</button>
-      <div id="drawResult" style="font-weight:800;margin-top:12px;line-height:1.6"></div>
-      <div id="drawList" style="font-size:13px;color:#4b5563;margin-top:10px;line-height:1.7"></div>
-    </div>
-    <div class="row">
-      <button id="refresh">Refresh</button>
-      <button class="gold" id="csv">CSV Download</button>
-    </div>
-    <input id="search" placeholder="Naam ya number se dhundho..." style="margin-bottom:14px">
-    <div id="list"></div>
-  </div>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:#052e16;color:#fff}
+.wrap{max-width:560px;margin:0 auto;padding:20px 16px 40px}
+.logo{width:64px;height:64px;margin:0 auto 8px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fde68a,#facc15 60%,#d97706);color:#14532d;display:flex;align-items:center;justify-content:center;font-size:28px;font-weight:900;border:3px solid #fff}
+h1{text-align:center;font-size:22px;margin:4px 0 16px}
+input{width:100%;padding:14px;border-radius:12px;border:0;font-size:16px;margin-bottom:12px}
+button{border:0;cursor:pointer;font-family:inherit;border-radius:999px;font-weight:800}
+#loginBtn{width:100%;background:#facc15;color:#422006;padding:15px;font-size:17px}
+#msg{color:#fca5a5;text-align:center;margin-top:10px;min-height:20px}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px}
+.stat{background:rgba(255,255,255,.12);border-radius:16px;padding:14px;text-align:center}
+.stat b{display:block;font-size:30px;color:#facc15}
+.stat span{font-size:13px;color:#dcfce7}
+.card{background:#fff;color:#14532d;border-radius:16px;padding:14px;margin-bottom:10px}
+.card .offer{font-weight:900;font-size:17px}
+.card .meta{font-size:13.5px;color:#475569;line-height:1.5}
+.row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.row button{padding:9px 13px;font-size:13.5px;background:#e2e8f0;color:#14532d}
+.row button.on{background:#16a34a;color:#fff}
+.row button.del{background:#fee2e2;color:#b91c1c}
+#csvBtn{width:100%;background:#25d366;color:#fff;padding:14px;font-size:16px;margin:6px 0 14px}
+.hidden{display:none}
+</style></head><body><div class="wrap">
+<div class="logo">HZ</div><h1>Spin List — Coach Hitesh Zala</h1>
+<div id="loginBox">
+<input id="adminPhone" inputmode="numeric" maxlength="13" placeholder="Apna mobile number likho">
+<input id="pass" type="password" placeholder="Admin password likho">
+<button id="loginBtn">List Dekho</button><div id="msg"></div>
 </div>
+<div id="mainBox" class="hidden">
+<div style="text-align:center;color:#fde68a;font-weight:800;margin-bottom:10px">📊 Pichhle 7 din ka hisaab</div>
+<div class="stats">
+<div class="stat"><b id="stViews">0</b><span>Page khola</span></div>
+<div class="stat"><b id="stSpins">0</b><span>Spin kiya</span></div>
+<div class="stat"><b id="stWa">0</b><span>WhatsApp kiya</span></div>
+<div class="stat"><b id="stAtt">0</b><span>Trial/Checkup me aaye</span></div>
+</div>
+<input id="search" placeholder="Claim code ya offer khojo...">
+<button id="csvBtn">⬇️ List CSV Download Karo</button>
+<div id="list"></div>
+</div></div>
 <script>
-var leads=[],key=sessionStorage.getItem('spinAdminKey')||'',adminPhone=sessionStorage.getItem('spinAdminPhone')||'';
-function adminHeaders(extra){var h={'x-admin-key':key,'x-admin-phone':adminPhone};if(extra)for(var k in extra)h[k]=extra[k];return h;}
-function esc(s){return String(s||'').replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
-function fmtDate(d){try{return new Date(d).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})}catch(e){return d}}
+var key=sessionStorage.getItem('spinAdminKey')||'',adminPhone=sessionStorage.getItem('spinAdminPhone')||'',records=[];
+function headers(extra){var h={'x-admin-key':key,'x-admin-phone':adminPhone};if(extra)for(var k in extra)h[k]=extra[k];return h;}
+function esc(s){return String(s||'').replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+function fmt(t){var d=new Date(t);return d.toLocaleDateString('en-IN')+' '+d.toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'});}
 async function load(){
-  document.getElementById('msg').textContent='Khul raha hai, thoda ruko...';
-  var r;
-  try{ r=await fetch('/api/admin/leads',{headers:adminHeaders()}); }
-  catch(e){ document.getElementById('msg').textContent='Net slow hai, phir dabao.'; return false; }
+  var r=await fetch('/api/admin/data',{headers:headers()});
   var data=await r.json();
   if(!r.ok){document.getElementById('msg').textContent=data.error||'Number ya password galat hai.';return false;}
-  leads=data.leads;render();loadDraws();return true;
+  records=data.records;
+  document.getElementById('stViews').textContent=data.stats.pageViews;
+  document.getElementById('stSpins').textContent=data.stats.spins;
+  document.getElementById('stWa').textContent=data.stats.whatsapp;
+  document.getElementById('stAtt').textContent=data.stats.attended;
+  document.getElementById('loginBox').classList.add('hidden');
+  document.getElementById('mainBox').classList.remove('hidden');
+  render();return true;
 }
 function render(){
   var q=document.getElementById('search').value.toLowerCase();
-  var todayStr=new Date().toLocaleDateString('en-IN',{timeZone:'Asia/Kolkata'});
-  document.getElementById('total').textContent=leads.length;
-  document.getElementById('pending').textContent=leads.filter(function(l){return l.status!=='done'}).length;
-  document.getElementById('today').textContent=leads.filter(function(l){
-    return new Date(l.created_at).toLocaleDateString('en-IN',{timeZone:'Asia/Kolkata'})===todayStr}).length;
   var html='';
-  leads.filter(function(l){return !q||l.name.toLowerCase().includes(q)||l.phone.includes(q)}).forEach(function(l){
-    var waText=encodeURIComponent('Namaste '+l.name+' ji, main Coach Hitesh Zala. Aapne spin me "'+l.offer+'" jeeta hai. Kya main aapko iski jaankari dun?');
-    html+='<div class="card"><div class="lead"><div><h3>'+esc(l.name)+'</h3>'
-      +'<div class="meta">'+esc(l.phone)+'<br>'+esc(l.goal||'')+(l.source?'<br>Kaha se aaya: '+esc(l.source):'')+'<br>'+fmtDate(l.created_at)+'</div>'
-      +'<span class="offer">'+esc(l.offer)+'</span> '
-      +'<span class="offer" style="background:'+((l.status==='done')?'#dcfce7':'#fee2e2')+';color:'+((l.status==='done')?'#166534':'#991b1b')+'">'+((l.status==='done')?'✅ Ho Gaya':'⏳ Pending')+'</span></div>'
-      +'<div class="actions"><a class="wa" target="_blank" href="https://wa.me/91'+esc(l.phone)+'?text='+waText+'">WhatsApp</a>'
-      +'<a class="call" href="tel:+91'+esc(l.phone)+'">Call</a>'
-      +'<button class="del" style="background:#fef9c3;color:#854d0e" data-s="'+(l.status==='done'?'pending':'done')+'" onclick="toggleStatus('+l.id+',this.dataset.s)">'+(l.status==='done'?'Pending Karo':'Ho Gaya ✓')+'</button>'
-      +'<button class="del" onclick="delLead('+l.id+')">Delete</button></div></div></div>';
+  records.filter(function(r){return !q||(r.code+' '+r.offer).toLowerCase().indexOf(q)>=0;}).forEach(function(r){
+    html+='<div class="card"><div class="offer">'+esc(r.offer)+'</div><div class="meta">Code: <b>'+esc(r.code)+'</b> • '+esc(r.mode)+'<br>Spin: '+fmt(r.created_at)+(r.source?' • Source: '+esc(r.source):'')+'<br>Claim last date: '+fmt(r.claim_by)+'</div>'
+      +'<div class="row">'
+      +'<button class="'+(r.status==='pending'?'on':'')+'" onclick="setStatus('+r.id+',\\'pending\\')">⏳ Pending</button>'
+      +'<button class="'+(r.status==='claimed'?'on':'')+'" onclick="setStatus('+r.id+',\\'claimed\\')">💬 Claim kiya</button>'
+      +'<button class="'+(r.status==='attended'?'on':'')+'" onclick="setStatus('+r.id+',\\'attended\\')">✅ Aa gaya</button>'
+      +'<button class="del" onclick="delRec('+r.id+')">🗑️</button></div></div>';
   });
-  document.getElementById('list').innerHTML=html||'<div class="card">Abhi tak kisi ne spin nahi kiya. Link share karo!</div>';
+  document.getElementById('list').innerHTML=html||'<div style="text-align:center;color:#dcfce7">Abhi koi spin nahi hua hai.</div>';
 }
-async function toggleStatus(id,status){
-  await fetch('/api/admin/leads/'+id+'/status',{method:'POST',headers:adminHeaders({'Content-Type':'application/json'}),body:JSON.stringify({status:status})});load();
+async function setStatus(id,status){
+  await fetch('/api/admin/status',{method:'POST',headers:headers({'Content-Type':'application/json'}),body:JSON.stringify({id:id,status:status})});
+  load();
 }
-async function delLead(id){
-  if(!confirm('Ye entry delete kar dun?'))return;
-  await fetch('/api/admin/leads/'+id,{method:'DELETE',headers:adminHeaders()});load();
+async function delRec(id){
+  if(!confirm('Ye record delete kar dein?'))return;
+  await fetch('/api/admin/delete',{method:'POST',headers:headers({'Content-Type':'application/json'}),body:JSON.stringify({id:id})});
+  load();
 }
+document.getElementById('search').addEventListener('input',render);
+document.getElementById('csvBtn').addEventListener('click',function(){
+  var rows=[['Code','Offer','Mode','Source','Status','Spin Date','Claim Last Date']];
+  records.forEach(function(r){rows.push([r.code,r.offer,r.mode,r.source||'',r.status,r.created_at,r.claim_by]);});
+  var csv=rows.map(function(row){return row.map(function(c){return '"'+String(c).replace(/"/g,'""')+'"';}).join(',');}).join('\\n');
+  var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='spin-list.csv';a.click();
+});
 document.getElementById('loginBtn').addEventListener('click',async function(){
   key=document.getElementById('pass').value.trim();
   adminPhone=document.getElementById('adminPhone').value.replace(/[^0-9]/g,'');
   if(adminPhone.length===12&&adminPhone.indexOf('91')===0)adminPhone=adminPhone.slice(2);
-  if(await load()){sessionStorage.setItem('spinAdminKey',key);sessionStorage.setItem('spinAdminPhone',adminPhone);
-    document.getElementById('loginCard').style.display='none';
-    document.getElementById('panel').style.display='block';}
-});
-async function loadDraws(){
-  try{var r=await fetch('/api/admin/draws',{headers:adminHeaders()});var d=await r.json();
-    if(d.draws&&d.draws.length)document.getElementById('drawList').innerHTML='<b>Purane Winner:</b><br>'+d.draws.map(function(w){return '🏆 '+esc(w.name)+' — '+fmtDate(w.created_at)}).join('<br>');
-  }catch(e){}
-}
-document.getElementById('drawBtn').addEventListener('click',async function(){
-  var box=document.getElementById('drawResult');box.textContent='Winner nikal raha hai...';
-  try{var r=await fetch('/api/admin/draw',{method:'POST',headers:adminHeaders()});var d=await r.json();
-    if(!r.ok){box.textContent=d.error;return;}
-    box.innerHTML='🏆 Winner: '+esc(d.winner.name)+'<br>'+esc(d.winner.phone)+'<br><span style="color:#b45309">Screenshot lekar status par lagao!</span>';
-    loadDraws();
-  }catch(e){box.textContent='Net slow hai, phir dabao.';}
-});
-document.getElementById('refresh').addEventListener('click',function(){load();loadDraws();});
-document.getElementById('search').addEventListener('input',render);
-document.getElementById('csv').addEventListener('click',function(){
-  var rows=[['Naam','Mobile','Goal','Offer','Time']].concat(leads.map(function(l){
-    return [l.name,l.phone,l.goal||'',l.offer,fmtDate(l.created_at)]}));
-  var csv=rows.map(function(r){return r.map(function(c){return '"'+String(c).replace(/"/g,'""')+'"'}).join(',')}).join('\\n');
-  var a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\\ufeff'+csv],{type:'text/csv'}));
-  a.download='spin-list.csv';a.click();
+  if(await load()){sessionStorage.setItem('spinAdminKey',key);sessionStorage.setItem('spinAdminPhone',adminPhone);}
 });
 if(adminPhone)document.getElementById('adminPhone').value=adminPhone;
-if(key&&adminPhone){load().then(function(ok){if(ok){document.getElementById('loginCard').style.display='none';
-  document.getElementById('panel').style.display='block';}});}
-</script></body></html>
-`;
+if(key&&adminPhone)load();
+</script></body></html>`;
 
-// ---------- storage ----------
-let pool = null;
-let storageMode = 'file';
-async function initStorage() {
-  if (process.env.DATABASE_URL) {
-    try {
-      const { Pool } = require('pg');
-      pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } });
-      await pool.query(`CREATE TABLE IF NOT EXISTS leads (
-        id SERIAL PRIMARY KEY, name TEXT NOT NULL, phone TEXT UNIQUE NOT NULL,
-        goal TEXT, offer TEXT NOT NULL, source TEXT, created_at TIMESTAMPTZ DEFAULT now())`);
-      await pool.query('ALTER TABLE leads ADD COLUMN IF NOT EXISTS source TEXT');
-      await pool.query("ALTER TABLE leads ADD COLUMN IF NOT EXISTS status TEXT DEFAULT 'pending'");
-      await pool.query(`CREATE TABLE IF NOT EXISTS draws (
-        id SERIAL PRIMARY KEY, name TEXT, phone TEXT, offer TEXT, created_at TIMESTAMPTZ DEFAULT now())`);
-      storageMode = 'postgres';
-      console.log('Storage: Postgres');
-      return;
-    } catch (e) { console.error('Postgres failed, using file:', e.message); pool = null; }
-  }
-  fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
-  if (!fs.existsSync(DATA_FILE)) fs.writeFileSync(DATA_FILE, '[]');
-  console.log('Storage: local file');
-}
-function fileRead() { try { return JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')); } catch { return []; } }
-function fileWrite(rows) { fs.writeFileSync(DATA_FILE, JSON.stringify(rows, null, 2)); }
-
-async function findByPhone(phone) {
-  if (pool) { const r = await pool.query('SELECT * FROM leads WHERE phone=$1', [phone]); return r.rows[0] || null; }
-  return fileRead().find(x => x.phone === phone) || null;
-}
-async function insertLead(lead) {
-  if (pool) {
-    const r = await pool.query('INSERT INTO leads(name,phone,goal,offer,source) VALUES($1,$2,$3,$4,$5) RETURNING *',
-      [lead.name, lead.phone, lead.goal, lead.offer, lead.source || '']);
-    return r.rows[0];
-  }
-  const rows = fileRead();
-  const row = { id: Date.now(), ...lead, created_at: new Date().toISOString() };
-  rows.push(row); fileWrite(rows); return row;
-}
-async function listLeads() {
-  if (pool) { const r = await pool.query('SELECT * FROM leads ORDER BY created_at DESC'); return r.rows; }
-  return fileRead().slice().reverse();
-}
-async function deleteLead(id) {
-  if (pool) { await pool.query('DELETE FROM leads WHERE id=$1', [id]); return; }
-  fileWrite(fileRead().filter(x => String(x.id) !== String(id)));
-}
-
-
-const DRAWS_FILE = path.join(__dirname, 'data', 'draws.json');
-async function listDraws() {
-  if (pool) { const r = await pool.query('SELECT * FROM draws ORDER BY created_at DESC'); return r.rows; }
-  try { return JSON.parse(fs.readFileSync(DRAWS_FILE, 'utf8')).slice().reverse(); } catch { return []; }
-}
-async function insertDraw(w) {
-  if (pool) { const r = await pool.query('INSERT INTO draws(name,phone,offer) VALUES($1,$2,$3) RETURNING *', [w.name, w.phone, w.offer]); return r.rows[0]; }
-  let rows = []; try { rows = JSON.parse(fs.readFileSync(DRAWS_FILE, 'utf8')); } catch {}
-  const row = { id: Date.now(), ...w, created_at: new Date().toISOString() };
-  rows.push(row); fs.mkdirSync(path.dirname(DRAWS_FILE), { recursive: true });
-  fs.writeFileSync(DRAWS_FILE, JSON.stringify(rows, null, 2)); return row;
-}
-
-// ---------- helpers ----------
-function send(res, code, body, type = 'application/json; charset=utf-8') {
-  res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store' });
-  res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
+function send(res, code, body, type) {
+  res.writeHead(code, { 'Content-Type': type || 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(body);
 }
 function readBody(req) {
   return new Promise(resolve => {
-    let d = ''; req.on('data', c => { d += c; if (d.length > 20000) req.destroy(); });
-    req.on('end', () => { try { resolve(JSON.parse(d || '{}')); } catch { resolve({}); } });
+    let data = '';
+    req.on('data', c => { data += c; if (data.length > 100000) req.destroy(); });
+    req.on('end', () => { try { resolve(JSON.parse(data || '{}')); } catch (e) { resolve({}); } });
   });
-}
-const ADMIN_PHONE = '9173520784';
-function isAdmin(req) {
-  if (String(req.headers['x-admin-phone'] || '') !== ADMIN_PHONE) return false;
-  const key = req.headers['x-admin-key'] || '';
-  const hash = crypto.createHash('sha256').update(String(key)).digest('hex');
-  const a = Buffer.from(hash), b = Buffer.from(ADMIN_KEY_HASH);
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
-}
-const hits = new Map();
-function rateLimited(ip) {
-  const now = Date.now(); const arr = (hits.get(ip) || []).filter(t => now - t < 60000);
-  arr.push(now); hits.set(ip, arr); return arr.length > 20;
-}
-function cleanPhone(p) {
-  let d = String(p || '').replace(/\D/g, '');
-  if (d.length === 12 && d.startsWith('91')) d = d.slice(2);
-  if (d.length === 11 && d.startsWith('0')) d = d.slice(1);
-  return d;
 }
 
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, 'http://x');
+  const url = new URL(req.url, 'http://localhost');
   try {
-    if (url.pathname === '/api/recent') {
-      const rows = (await listLeads()).slice(0, 10);
-      return send(res, 200, { recent: rows.map(r => ({ name: String(r.name || '').split(' ')[0], offer: r.offer })) });
+    if (url.pathname === '/' && req.method === 'GET') {
+      logEvent('page_view');
+      return send(res, 200, INDEX_HTML, 'text/html; charset=utf-8');
     }
-    if (url.pathname === '/api/stats') { const rows = await listLeads(); return send(res, 200, { count: rows.length }); }
-    if (url.pathname === '/health') return send(res, 200, { ok: true, storage: storageMode });
-    if (url.pathname === '/' ) return send(res, 200, INDEX_HTML, 'text/html; charset=utf-8');
-    if (url.pathname === '/admin') return send(res, 200, ADMIN_HTML, 'text/html; charset=utf-8');
-
+    if (url.pathname === '/admin' && req.method === 'GET') return send(res, 200, ADMIN_HTML, 'text/html; charset=utf-8');
+    if (url.pathname === '/poster.jpg' && req.method === 'GET') {
+      const p = path.join(__dirname, 'poster.jpg');
+      if (fs.existsSync(p)) { res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'public,max-age=86400' }); return res.end(fs.readFileSync(p)); }
+      return send(res, 404, JSON.stringify({ error: 'not found' }));
+    }
+    if (url.pathname === '/health') return send(res, 200, JSON.stringify({ ok: true, storage: pool ? 'postgres' : 'file' }));
     if (url.pathname === '/api/spin' && req.method === 'POST') {
-      const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress || '';
-      if (rateLimited(String(ip))) return send(res, 429, { error: 'Thoda ruk kar try karo.' });
       const body = await readBody(req);
-      const name = String(body.name || '').trim().slice(0, 60);
-      const phone = cleanPhone(body.phone);
-      const goal = String(body.goal || '').trim().slice(0, 60);
-      const source = String(body.source || '').trim().slice(0, 40);
-      if (name.length < 2) return send(res, 400, { error: 'Apna naam likho.' });
-      if (!/^[6-9]\d{9}$/.test(phone)) return send(res, 400, { error: 'Sahi 10 digit mobile number likho.' });
-      const existing = await findByPhone(phone);
-      if (existing) return send(res, 409, { error: 'Is number se spin ho chuka hai.', offer: existing.offer });
-      const idx = pickOffer();
-      const offer = OFFERS[idx];
-      await insertLead({ name, phone, goal, offer: offer.title, source });
-      return send(res, 200, { segment: idx, title: offer.title, desc: offer.desc, name });
+      const offer = pickOffer();
+      const claimBy = new Date(Date.now() + 7 * 24 * 3600 * 1000);
+      const rec = await saveRecord({ code: makeCode(), offer: offer.name, mode: offer.mode, source: String(body.source || '').slice(0, 30), status: 'pending', claim_by: claimBy.toISOString() });
+      await logEvent('spin');
+      return send(res, 200, JSON.stringify({ ok: true, offer: rec.offer, mode: rec.mode, code: rec.code, claim_by: rec.claim_by }));
     }
-
-    if (url.pathname === '/api/admin/leads' && req.method === 'GET') {
-      if (!isAdmin(req)) return send(res, 401, { error: 'Password galat hai.' });
-      return send(res, 200, { leads: await listLeads() });
-    }
-    if (url.pathname === '/api/admin/draws' && req.method === 'GET') {
-      if (!isAdmin(req)) return send(res, 401, { error: 'Password galat hai.' });
-      return send(res, 200, { draws: await listDraws() });
-    }
-    if (url.pathname === '/api/admin/draw' && req.method === 'POST') {
-      if (!isAdmin(req)) return send(res, 401, { error: 'Password galat hai.' });
-      const leads = await listLeads();
-      if (!leads.length) return send(res, 400, { error: 'Abhi tak kisi ne spin nahi kiya.' });
-      const past = new Set((await listDraws()).map(d => d.phone));
-      const poolLeads = leads.filter(l => !past.has(l.phone));
-      const from = poolLeads.length ? poolLeads : leads;
-      const winner = from[Math.floor(Math.random() * from.length)];
-      const row = await insertDraw({ name: winner.name, phone: winner.phone, offer: winner.offer });
-      return send(res, 200, { winner: row });
-    }
-    const st = url.pathname.match(/^\/api\/admin\/leads\/(\d+)\/status$/);
-    if (st && req.method === 'POST') {
-      if (!isAdmin(req)) return send(res, 401, { error: 'Password galat hai.' });
+    if (url.pathname === '/api/event' && req.method === 'POST') {
       const body = await readBody(req);
-      const status = body.status === 'done' ? 'done' : 'pending';
-      if (pool) await pool.query('UPDATE leads SET status=$1 WHERE id=$2', [status, st[1]]);
-      else { const rows = fileRead(); rows.forEach(r => { if (String(r.id) === st[1]) r.status = status; }); fileWrite(rows); }
-      return send(res, 200, { ok: true, status });
+      if (body.type === 'whatsapp') await logEvent('whatsapp');
+      return send(res, 200, JSON.stringify({ ok: true }));
     }
-    const del = url.pathname.match(/^\/api\/admin\/leads\/(\d+)$/);
-    if (del && req.method === 'DELETE') {
-      if (!isAdmin(req)) return send(res, 401, { error: 'Password galat hai.' });
-      await deleteLead(del[1]); return send(res, 200, { ok: true });
+    if (url.pathname.startsWith('/api/admin/')) {
+      if (!isAdmin(req)) return send(res, 401, JSON.stringify({ error: 'Number ya password galat hai.' }));
+      if (url.pathname === '/api/admin/data') return send(res, 200, JSON.stringify(await getAdminData()));
+      const body = await readBody(req);
+      if (url.pathname === '/api/admin/status') { await setStatus(body.id, body.status); return send(res, 200, JSON.stringify({ ok: true })); }
+      if (url.pathname === '/api/admin/delete') { await deleteRecord(body.id); return send(res, 200, JSON.stringify({ ok: true })); }
     }
-    return send(res, 404, { error: 'Not found' });
-  } catch (e) { console.error(e); return send(res, 500, { error: 'Server error, phir try karo.' }); }
+    return send(res, 404, JSON.stringify({ error: 'not found' }));
+  } catch (e) {
+    console.error(e);
+    return send(res, 500, JSON.stringify({ error: 'server error' }));
+  }
 });
 
-initStorage().then(() => server.listen(PORT, () => console.log('Spin server on port', PORT)));
+initDb().then(() => server.listen(PORT, () => console.log('listening on', PORT)));
