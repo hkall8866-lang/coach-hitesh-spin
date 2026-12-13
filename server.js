@@ -64,6 +64,7 @@ input:focus,select:focus{border-color:#16a34a}
 .result p{color:#374151;line-height:1.55}
 .result .valid{margin-top:12px;background:#f0fdf4;border:1px dashed #16a34a;border-radius:12px;padding:10px;font-size:13px;font-weight:700}
 .foot{font-size:11px;opacity:.75;margin-top:18px;line-height:1.6}
+.shake{animation:shake .4s}@keyframes shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}
 .confetti{position:fixed;top:-10px;width:9px;height:15px;z-index:9;animation:fall 2.6s linear forwards}
 @keyframes fall{to{transform:translateY(105vh) rotate(720deg);opacity:.2}}
 </style></head><body>
@@ -81,22 +82,17 @@ input:focus,select:focus{border-color:#16a34a}
   <div class="card" id="formCard">
     <label>Aapka Naam</label>
     <input id="name" placeholder="Jaise: Ramesh Patel" autocomplete="name">
+    <div id="nameErr" style="display:none;color:#dc2626;font-size:13px;font-weight:800;margin-top:5px">Pehle apna naam dalo</div>
     <label>Mobile Number (WhatsApp wala)</label>
     <input id="phone" placeholder="10 digit number" inputmode="numeric" maxlength="13" autocomplete="tel">
-    <label>Aapka Goal kya hai?</label>
-    <select id="goal">
-      <option>Weight kam karna hai</option>
-      <option>Weight badhana hai</option>
-      <option>Energy aur fitness chahiye</option>
-      <option>Sirf free checkup karwana hai</option>
-    </select>
+    <div id="phoneErr" style="display:none;color:#dc2626;font-size:13px;font-weight:800;margin-top:5px">Sahi number dalo, pura 10 digit ka</div>
     <div class="consent">Spin karne par Coach Hitesh aapko WhatsApp/call par aapke offer ke baare me sampark kar sakte hain. Ek mobile number se sirf ek spin hoga.</div>
   </div>
 
   <div class="wheelbox">
     <div class="pointer"></div>
     <div id="wheel"></div>
-    <div class="hub">COACH<br>HITESH</div>
+    <div class="hub" style="font-size:40px">🎁</div>
   </div>
   <button id="spinBtn">SPIN KARO</button>
   <div id="msg"></div>
@@ -134,9 +130,23 @@ function validForm(){
   if(d.length===12&&d.indexOf('91')===0)d=d.slice(2);
   return n.length>=2&&d.length===10&&d[0]>='6';
 }
-function refreshBtn(){spinBtnEl.disabled=!validForm()||busy;}
-document.getElementById('name').addEventListener('input',refreshBtn);
-document.getElementById('phone').addEventListener('input',refreshBtn);
+function refreshBtn(){spinBtnEl.disabled=busy;spinBtnEl.style.opacity=validForm()?'1':'.55';}
+function showErrors(){
+  var n=document.getElementById('name'),ph=document.getElementById('phone');
+  var nameOk=n.value.trim().length>=2;
+  var d=ph.value.split('').filter(function(c){return c>='0'&&c<='9'}).join('');
+  if(d.length===12&&d.indexOf('91')===0)d=d.slice(2);
+  var phoneOk=d.length===10&&d[0]>='6';
+  n.style.borderColor=nameOk?'#bbf7d0':'#dc2626';
+  ph.style.borderColor=phoneOk?'#bbf7d0':'#dc2626';
+  document.getElementById('nameErr').style.display=nameOk?'none':'block';
+  document.getElementById('phoneErr').style.display=phoneOk?'none':'block';
+  [n,ph].forEach(function(el){el.classList.remove('shake');void el.offsetWidth;el.classList.add('shake');});
+  if(!nameOk){n.focus();}else if(!phoneOk){ph.focus();}
+  return nameOk&&phoneOk;
+}
+document.getElementById('name').addEventListener('input',function(){refreshBtn();if(this.value.trim().length>=2){this.style.borderColor='#bbf7d0';document.getElementById('nameErr').style.display='none';}});
+document.getElementById('phone').addEventListener('input',function(){refreshBtn();var d=this.value.split('').filter(function(c){return c>='0'&&c<='9'}).join('');if(d.length===12&&d.indexOf('91')===0)d=d.slice(2);if(d.length===10&&d[0]>='6'){this.style.borderColor='#bbf7d0';document.getElementById('phoneErr').style.display='none';}});
 refreshBtn();
 (function(){
   try{
@@ -176,10 +186,9 @@ document.getElementById('spinBtn').addEventListener('click',async function(){
   if(busy)return;
   var name=document.getElementById('name').value.trim();
   var phone=document.getElementById('phone').value.trim();
-  var goal=document.getElementById('goal').value;
+  var goal='';
   var msg=document.getElementById('msg'),btn=this;
-  if(name.length<2){msg.textContent='Pehle apna naam likho.';return;}
-  if(phone.replace(/\D/g,'').length<10){msg.textContent='Sahi mobile number likho.';return;}
+  if(!showErrors()){msg.textContent='Pehle naam aur pura mobile number dalo, phir spin karo.';document.getElementById('formCard').scrollIntoView({behavior:'smooth'});return;}
   busy=true;btn.disabled=true;msg.textContent='Chakra ghum raha hai...';
   try{
     var r=await fetch('/api/spin',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -197,7 +206,7 @@ document.getElementById('spinBtn').addEventListener('click',async function(){
       document.getElementById('result').style.display='block';
       if(navigator.vibrate)navigator.vibrate([120,60,180]);
       try{localStorage.setItem('spinDone',JSON.stringify({name:data.name,title:data.title}));}catch(e){}
-      var waText='Namaste Coach Hitesh Sir, maine spin kiya aur mujhe "'+data.title+'" mila hai. Mera naam '+data.name+' hai, mera goal: '+goal+'. Sunday Lucky Draw me bhi mera naam shamil kar dijiye.';
+      var waText='Namaste Coach Hitesh Sir, maine spin kiya aur mujhe "'+data.title+'" mila hai. Mera naam '+data.name+' hai. Sunday Lucky Draw me bhi mera naam shamil kar dijiye.';
       var waUrl='https://wa.me/919173520784?text='+encodeURIComponent(waText);
       document.getElementById('waBtn').href=waUrl;
       document.getElementById('shareBtn').href='https://wa.me/?text='+encodeURIComponent('Spin Karo, JACKPOT Jeeto! Coach Hitesh Zala ki taraf se FREE checkup, diet plan aur Sunday Lucky Draw. Yaha spin karo: https://coach-hitesh-spin.onrender.com/?ref=dost');
