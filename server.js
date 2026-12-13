@@ -114,13 +114,14 @@ input:focus,select:focus{border-color:#16a34a}
 var LABELS=['JACKPOT','FREE GIFT','1 DAY WORKOUT','FREE CHECKUP','DIET PLAN','3 DAY ONLINE','FAMILY CHECKUP','HEALTH SESSION','HEALTH TIPS'];
 var COLORS=['#16a34a','#facc15','#f59e0b','#0ea5e9','#ec4899','#8b5cf6','#ef4444','#06b6d4','#22c55e'];
 var SEG=360/LABELS.length;
-wheel.style.background='conic-gradient(from '+(-SEG/2)+'deg,'+COLORS.map(function(c,i){return c+' '+(i*SEG)+'deg '+((i+1)*SEG)+'deg'}).join(',')+')';
 var wheel=document.getElementById('wheel');
+wheel.style.background='conic-gradient(from '+(-SEG/2)+'deg,'+COLORS.map(function(c,i){return c+' '+(i*SEG)+'deg '+((i+1)*SEG)+'deg'}).join(',')+')';
+wheel.style.transform='rotate('+(-SEG)+'deg)';
 LABELS.forEach(function(t,i){
   var s=document.createElement('span');s.className='lab';s.textContent=t;
   s.style.transform='rotate('+(i*SEG)+'deg) translateY(-116px)';s.style.fontSize='10px';wheel.appendChild(s);
 });
-var rotation=0,busy=false;
+var rotation=-SEG,busy=false;
 (function(){var d=new Date();var add=(7-d.getDay())%7;if(add===0)add=7;d.setDate(d.getDate()+add);
 document.getElementById('drawDate').textContent='Agla Lucky Draw: Sunday, '+d.toLocaleDateString('en-IN',{day:'numeric',month:'long'});})();
 fetch('/api/recent').then(function(r){return r.json()}).then(function(d){
