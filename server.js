@@ -112,6 +112,7 @@ input:focus,select:focus{border-color:#16a34a}
     <a id="shareBtn" href="#" target="_blank" style="display:block;margin-top:14px;color:#14532d;font-weight:800;font-size:14px">Dost ko bhi spin karwao — link bhejo</a>
   </div>
 
+  <a href="https://wa.me/919173520784?text=Namaste%20Coach%20Hitesh%20Sir%2C%20mujhe%20jaankari%20chahiye." target="_blank" style="position:fixed;right:16px;bottom:16px;z-index:20;background:#25d366;color:#fff;text-decoration:none;font-weight:900;font-size:15px;padding:14px 20px;border-radius:999px;box-shadow:0 10px 26px rgba(0,0,0,.45)">💬 WhatsApp par Baat Karo</a>
   <div class="foot">Ye offers Coach Hitesh Zala ki taraf se hain. Ye koi official Herbalife scheme nahi hai.<br>Products nutrition support ke liye hain, ilaaj nahi. Doctor ki salah sabse upar hai.</div>
 </div>
 <script>
@@ -126,6 +127,33 @@ LABELS.forEach(function(t,i){
   s.style.transform='rotate('+(i*SEG)+'deg) translateY(-116px)';s.style.fontSize='10px';wheel.appendChild(s);
 });
 var rotation=-SEG,busy=false;
+var spinBtnEl=document.getElementById('spinBtn');
+function validForm(){
+  var n=document.getElementById('name').value.trim();
+  var d=document.getElementById('phone').value.split('').filter(function(c){return c>='0'&&c<='9'}).join('');
+  if(d.length===12&&d.indexOf('91')===0)d=d.slice(2);
+  return n.length>=2&&d.length===10&&d[0]>='6';
+}
+function refreshBtn(){spinBtnEl.disabled=!validForm()||busy;}
+document.getElementById('name').addEventListener('input',refreshBtn);
+document.getElementById('phone').addEventListener('input',refreshBtn);
+refreshBtn();
+(function(){
+  try{
+    var done=JSON.parse(localStorage.getItem('spinDone')||'null');
+    if(done&&done.title){
+      document.getElementById('formCard').style.display='none';
+      spinBtnEl.style.display='none';
+      document.getElementById('rTitle').textContent=done.title;
+      document.getElementById('rDesc').textContent=done.name+', aap spin kar chuke ho. Ek number se sirf ek spin hota hai. Sunday Lucky Draw me aapka naam shamil hai!';
+      document.getElementById('result').style.display='block';
+      document.getElementById('waBtn').href='https://wa.me/919173520784?text='+encodeURIComponent('Namaste Coach Hitesh Sir, maine spin kiya tha aur mujhe "'+done.title+'" mila tha. Mera naam '+done.name+' hai.');
+      document.getElementById('shareBtn').href='https://wa.me/?text='+encodeURIComponent('Spin Karo, JACKPOT Jeeto! Coach Hitesh Zala ki taraf se FREE checkup, diet plan aur Sunday Lucky Draw. Yaha spin karo: https://coach-hitesh-spin.onrender.com/?ref=dost');
+      document.getElementById('redirectMsg').textContent='';
+      document.getElementById('stopRedirect').style.display='none';
+    }
+  }catch(e){}
+})();
 (function(){var d=new Date();var add=(7-d.getDay())%7;if(add===0)add=7;d.setDate(d.getDate()+add);
 document.getElementById('drawDate').textContent='Agla Lucky Draw: Sunday, '+d.toLocaleDateString('en-IN',{day:'numeric',month:'long'});})();
 fetch('/api/recent').then(function(r){return r.json()}).then(function(d){
@@ -157,7 +185,7 @@ document.getElementById('spinBtn').addEventListener('click',async function(){
     var r=await fetch('/api/spin',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({name:name,phone:phone,goal:goal,source:(new URLSearchParams(location.search).get('ref')||'')})});
     var data=await r.json();
-    if(!r.ok){msg.innerHTML=data.error+(data.offer?'<br>Aapka offer hai: <b>'+data.offer+'</b><br><a style="display:inline-block;margin-top:10px;background:#25d366;color:#fff;text-decoration:none;font-weight:900;padding:12px 26px;border-radius:999px" href="https://wa.me/919173520784?text='+encodeURIComponent('Namaste Coach Hitesh Sir, maine pehle spin kiya tha aur mujhe "'+data.offer+'" mila tha. Mera naam '+name+' hai.')+'">WhatsApp par Coach ko Bhejo</a>':'');busy=false;btn.disabled=false;return;}
+    if(!r.ok){try{localStorage.setItem('spinDone',JSON.stringify({name:name,title:data.offer||''}));}catch(e){} msg.innerHTML=data.error+(data.offer?'<br>Aapka offer hai: <b>'+data.offer+'</b><br><a style="display:inline-block;margin-top:10px;background:#25d366;color:#fff;text-decoration:none;font-weight:900;padding:12px 26px;border-radius:999px" href="https://wa.me/919173520784?text='+encodeURIComponent('Namaste Coach Hitesh Sir, maine pehle spin kiya tha aur mujhe "'+data.offer+'" mila tha. Mera naam '+name+' hai.')+'">WhatsApp par Coach ko Bhejo</a>':'');busy=false;refreshBtn();return;}
     var desired=(360-(data.segment*SEG))%360;
     var current=((rotation%360)+360)%360;
     rotation+=2160+(((desired-current)+360)%360);
@@ -168,6 +196,7 @@ document.getElementById('spinBtn').addEventListener('click',async function(){
       document.getElementById('rDesc').textContent=data.name+', '+data.desc;
       document.getElementById('result').style.display='block';
       if(navigator.vibrate)navigator.vibrate([120,60,180]);
+      try{localStorage.setItem('spinDone',JSON.stringify({name:data.name,title:data.title}));}catch(e){}
       var waText='Namaste Coach Hitesh Sir, maine spin kiya aur mujhe "'+data.title+'" mila hai. Mera naam '+data.name+' hai, mera goal: '+goal+'. Sunday Lucky Draw me bhi mera naam shamil kar dijiye.';
       var waUrl='https://wa.me/919173520784?text='+encodeURIComponent(waText);
       document.getElementById('waBtn').href=waUrl;
@@ -182,7 +211,7 @@ document.getElementById('spinBtn').addEventListener('click',async function(){
       btn.style.display='none';confetti();if(data.segment<2)setTimeout(confetti,700);
       document.getElementById('result').scrollIntoView({behavior:'smooth'});
     },4750);
-  }catch(e){msg.textContent='Net slow hai, phir try karo.';busy=false;btn.disabled=false;}
+  }catch(e){msg.textContent='Net slow hai, phir try karo.';busy=false;refreshBtn();}
 });
 </script></body></html>
 `;
