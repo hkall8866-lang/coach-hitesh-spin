@@ -71,13 +71,10 @@ input:focus,select:focus{border-color:#16a34a}
 <div class="wrap">
   <div class="badge">COACH HITESH ZALA</div>
   <h1>Spin Karo,<br><span>JACKPOT</span> Jeeto!</h1>
-  <div class="sub">7 Din FREE Workout + Diet Plan jeetne ka chance!<br>Har spin me kuch na kuch pakka milega</div>
   <div style="background:linear-gradient(180deg,#fde047,#f59e0b);color:#422006;border-radius:16px;padding:12px 16px;font-weight:800;margin-bottom:12px;box-shadow:0 8px 20px rgba(0,0,0,.35)">
     🎁 Har SUNDAY Lucky Draw! 🎁<br>
     <span style="font-weight:700;font-size:14px">Spin karne wale sab log Sunday ke Lucky Draw me shamil honge.<br><span id="drawDate"></span></span>
   </div>
-  <div id="ticker" style="display:none;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.3);border-radius:999px;padding:8px 14px;font-size:13px;font-weight:700;margin-bottom:12px"></div>
-  <div id="counter" style="display:inline-block;background:rgba(255,255,255,.15);border:1px solid rgba(255,255,255,.35);padding:6px 16px;border-radius:999px;font-size:13px;font-weight:700;margin-bottom:14px"></div>
 
   <div class="card" id="formCard">
     <label>Aapka Naam</label>
@@ -109,7 +106,7 @@ input:focus,select:focus{border-color:#16a34a}
   </div>
 
   <a href="https://wa.me/919173520784?text=Namaste%20Coach%20Hitesh%20Sir%2C%20mujhe%20jaankari%20chahiye." target="_blank" style="position:fixed;right:16px;bottom:16px;z-index:20;background:#25d366;color:#fff;text-decoration:none;font-weight:900;font-size:15px;padding:14px 20px;border-radius:999px;box-shadow:0 10px 26px rgba(0,0,0,.45)">💬 WhatsApp par Baat Karo</a>
-  <div class="foot">Ye offers Coach Hitesh Zala ki taraf se hain. Ye koi official Herbalife scheme nahi hai.<br>Products nutrition support ke liye hain, ilaaj nahi. Doctor ki salah sabse upar hai.</div>
+  <div class="foot">Offers Coach Hitesh Zala ki taraf se hain. Offer 7 din ke andar valid hai.</div>
 </div>
 <script>
 var LABELS=['JACKPOT','FREE GIFT','1 DAY WORKOUT','FREE CHECKUP','DIET PLAN','3 DAY ONLINE','FAMILY CHECKUP','HEALTH SESSION','HEALTH TIPS'];
@@ -166,15 +163,7 @@ refreshBtn();
 })();
 (function(){var d=new Date();var add=(7-d.getDay())%7;if(add===0)add=7;d.setDate(d.getDate()+add);
 document.getElementById('drawDate').textContent='Agla Lucky Draw: Sunday, '+d.toLocaleDateString('en-IN',{day:'numeric',month:'long'});})();
-fetch('/api/recent').then(function(r){return r.json()}).then(function(d){
-  if(d.recent&&d.recent.length){var i=0,t=document.getElementById('ticker');t.style.display='block';
-    var show=function(){t.textContent='🏆 '+d.recent[i%d.recent.length].name+' ne jeeta: '+d.recent[i%d.recent.length].offer;i++};
-    show();setInterval(show,3500);}
-}).catch(function(){});
-fetch('/api/stats').then(function(r){return r.json()}).then(function(d){
-  if(d.count>0)document.getElementById('counter').textContent='Ab tak '+d.count+' logo ne spin kiya hai';
-  else document.getElementById('counter').style.display='none';
-}).catch(function(){document.getElementById('counter').style.display='none';});
+
 function confetti(){
   var colors=['#facc15','#22c55e','#ec4899','#0ea5e9','#f59e0b'];
   for(var i=0;i<70;i++){var d=document.createElement('div');d.className='confetti';
@@ -251,7 +240,6 @@ button.gold{background:linear-gradient(180deg,#fde047,#f59e0b);color:#422006}
 </style></head><body>
 <div class="wrap">
   <h1>Spin List — Coach Hitesh</h1>
-  <div class="sub">Jisne bhi spin kiya, uska naam, number aur offer yaha dikhega.</div>
 
   <div class="card" id="loginCard">
     <input id="pass" type="password" placeholder="Admin password likho">
